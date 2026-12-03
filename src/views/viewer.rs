@@ -2,13 +2,14 @@ use crate::components::filmstrip::render_filmstrip;
 use crate::components::metadata_panel::render_metadata_panel;
 use crate::messages::Message;
 use crate::state::AppState;
-use crate::theme::{pill_button_style, TiyaTokens};
+use crate::theme::TiyaTokens;
+use iced::border::Radius;
 use iced::mouse;
 use iced::widget::canvas::{self, Canvas, Event, Frame, Geometry};
-use iced::widget::{button, column, container, image as iced_image, row, text, Space};
-use iced::{Alignment, Color, Element, Length, Point, Rectangle, Renderer, Size, Theme};
+use iced::widget::{button, column, container, image as iced_image, row, stack, text, Space};
+use iced::{Alignment, Background, Border, Color, Element, Length, Point, Rectangle, Renderer, Size, Theme};
 use tiya_core::Dimensions;
-use tiya_viewer::{ViewerBackground, ViewportTransform};
+use tiya_viewer::{ease_out_cubic, ViewerBackground, ViewportTransform};
 
 #[derive(Debug, Default)]
 pub struct CanvasInteraction {
@@ -21,6 +22,7 @@ struct PhotoCanvas<'a> {
     dimensions: Dimensions,
     transform: ViewportTransform,
     background: ViewerBackground,
+    open_progress: f32,
 }
 
 impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
@@ -87,8 +89,9 @@ impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
     ) -> Vec<Geometry> {
         let mut frame = Frame::new(renderer, bounds.size());
 
-        // Draw viewer background
+        // Draw viewer background (DarkBlur leaves transparency for Windows Acrylic blur!)
         match self.background {
+            ViewerBackground::DarkBlur => {}
             ViewerBackground::Obsidian => {
                 frame.fill_rectangle(
                     Point::ORIGIN,
@@ -132,8 +135,9 @@ impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
         }
 
         if let Some(handle) = self.handle {
-            let w = self.dimensions.width.max(1) as f32 * self.transform.zoom;
-            let h = self.dimensions.height.max(1) as f32 * self.transform.zoom;
+            let anim_scale = 0.88 + 0.12 * ease_out_cubic(self.open_progress);
+            let w = self.dimensions.width.max(1) as f32 * self.transform.zoom * anim_scale;
+            let h = self.dimensions.height.max(1) as f32 * self.transform.zoom * anim_scale;
             let cx = bounds.width / 2.0 + self.transform.pan_x;
             let cy = bounds.height / 2.0 + self.transform.pan_y;
 
@@ -157,8 +161,41 @@ impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
     }
 }
 
+fn hud_btn<'a>(
+    label: &'a str,
+    active: bool,
+    tokens: TiyaTokens,
+    msg: Message,
+) -> Element<'a, Message> {
+    button(text(label).size(12))
+        .padding([6, 10])
+        .style(move |_t, status| {
+            let bg = if active {
+                tokens.accent
+            } else if matches!(status, button::Status::Hovered) {
+                Color::from_rgba8(255, 255, 255, 0.14)
+            } else {
+                Color::TRANSPARENT
+            };
+            button::Style {
+                background: Some(Background::Color(bg)),
+                text_color: Color::from_rgb8(0xF1, 0xF5, 0xF9),
+                border: Border {
+                    color: Color::TRANSPARENT,
+                    width: 0.0,
+                    radius: Radius::from(8.0),
+                },
+                ..Default::default()
+            }
+        })
+        .on_press(msg)
+        .into()
+}
+
 pub fn render_viewer(state: &AppState, tokens: TiyaTokens) -> Element<'_, Message> {
     let session = &state.viewer_session;
+    let total = session.items.len();
+    let idx_num = if total == 0 { 0 } else { session.current_index + 1 };
     let file_name = session
         .current_path()
         .and_then(|p| p.file_name())
@@ -166,83 +203,14 @@ pub fn render_viewer(state: &AppState, tokens: TiyaTokens) -> Element<'_, Messag
         .unwrap_or("No image loaded");
 
     let zoom_pct = (session.transform.zoom * 100.0).round() as u32;
-    let dims_label = state
-        .active_photo
-        .as_ref()
-        .map(|p| {
-            format!(
-                "{} • {}×{}",
-                p.format.display_name(),
-                p.dimensions.width,
-                p.dimensions.height
-            )
-        })
-        .unwrap_or_else(|| "—".to_string());
-
-    let toolbar = container(
-        row![
-            button(text("← Library").size(12))
-                .padding([6, 12])
-                .style(move |_t, s| pill_button_style(tokens, false, s))
-                .on_press(Message::ExitViewer),
-            text(file_name).size(14),
-            text(dims_label).size(12).color(tokens.text_secondary),
-            text(format!("{zoom_pct}%")).size(12).color(tokens.accent),
-            Space::new().width(Length::Fill),
-            button(text("Prev").size(12))
-                .padding([6, 10])
-                .style(move |_t, s| pill_button_style(tokens, false, s))
-                .on_press(Message::ViewerPrev),
-            button(text("Next").size(12))
-                .padding([6, 10])
-                .style(move |_t, s| pill_button_style(tokens, false, s))
-                .on_press(Message::ViewerNext),
-            button(text("Fit").size(12))
-                .padding([6, 10])
-                .style(move |_t, s| pill_button_style(tokens, false, s))
-                .on_press(Message::ViewerFit),
-            button(text("1:1").size(12))
-                .padding([6, 10])
-                .style(move |_t, s| pill_button_style(tokens, false, s))
-                .on_press(Message::ViewerActualSize),
-            button(text("Rot L").size(12))
-                .padding([6, 10])
-                .style(move |_t, s| pill_button_style(tokens, false, s))
-                .on_press(Message::ViewerRotateLeft),
-            button(text("Rot R").size(12))
-                .padding([6, 10])
-                .style(move |_t, s| pill_button_style(tokens, false, s))
-                .on_press(Message::ViewerRotateRight),
-            button(text("Flip H").size(12))
-                .padding([6, 10])
-                .style(move |_t, s| pill_button_style(tokens, false, s))
-                .on_press(Message::ViewerFlipHorizontal),
-            button(text(if session.slideshow_active { "Pause" } else { "Slideshow" }).size(12))
-                .padding([6, 10])
-                .style(move |_t, s| pill_button_style(tokens, session.slideshow_active, s))
-                .on_press(Message::ViewerToggleSlideshow),
-            button(text("Filmstrip").size(12))
-                .padding([6, 10])
-                .style(move |_t, s| pill_button_style(tokens, session.show_filmstrip, s))
-                .on_press(Message::ViewerToggleFilmstrip),
-            button(text("Info (I)").size(12))
-                .padding([6, 10])
-                .style(move |_t, s| pill_button_style(tokens, state.show_info_panel, s))
-                .on_press(Message::ViewerToggleInfo),
-            button(text("Edit").size(12))
-                .padding([6, 10])
-                .style(move |_t, s| pill_button_style(tokens, false, s))
-                .on_press(Message::EnterEditor),
-            button(text("Fullscreen").size(12))
-                .padding([6, 10])
-                .style(move |_t, s| pill_button_style(tokens, session.is_fullscreen, s))
-                .on_press(Message::ViewerToggleFullscreen),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center)
-        .padding([10, 14]),
-    )
-    .width(Length::Fill);
+    let caption = if let Some(photo) = &state.active_photo {
+        format!(
+            "[{idx_num}/{total}] {file_name} ({} × {}) • {zoom_pct}%",
+            photo.dimensions.width, photo.dimensions.height
+        )
+    } else {
+        file_name.to_string()
+    };
 
     let canvas_widget: Element<'_, Message> = if let Some(err) = &state.viewer_error {
         container(
@@ -269,32 +237,102 @@ pub fn render_viewer(state: &AppState, tokens: TiyaTokens) -> Element<'_, Messag
             dimensions: dims,
             transform: session.transform,
             background: state.settings.viewer_background,
+            open_progress: state.viewer_open_progress,
         })
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
     };
 
-    let main_body: Element<'_, Message> = if state.show_info_panel {
+    // Floating Picasa-style bottom pill toolbar
+    let pill_bar = container(
+        row![
+            hud_btn("<", false, tokens, Message::ViewerPrev),
+            hud_btn(">", false, tokens, Message::ViewerNext),
+            hud_btn("Fit", false, tokens, Message::ViewerFit),
+            hud_btn("1:1", false, tokens, Message::ViewerActualSize),
+            hud_btn("Rot L", false, tokens, Message::ViewerRotateLeft),
+            hud_btn("Rot R", false, tokens, Message::ViewerRotateRight),
+            hud_btn("Flip", false, tokens, Message::ViewerFlipHorizontal),
+            hud_btn(
+                if session.slideshow_active { "Pause" } else { "Play" },
+                session.slideshow_active,
+                tokens,
+                Message::ViewerToggleSlideshow
+            ),
+            hud_btn("Info", state.show_info_panel, tokens, Message::ViewerToggleInfo),
+            hud_btn("Edit", false, tokens, Message::EnterEditor),
+            hud_btn("Library", false, tokens, Message::ExitViewer),
+            hud_btn("✕", false, tokens, Message::WindowClose),
+        ]
+        .spacing(2)
+        .align_y(Alignment::Center),
+    )
+    .padding([4, 8])
+    .style(|_t| container::Style {
+        background: Some(Background::Color(Color::from_rgba8(14, 17, 26, 0.86))),
+        border: Border {
+            color: Color::from_rgba8(255, 255, 255, 0.14),
+            width: 1.0,
+            radius: Radius::from(14.0),
+        },
+        ..Default::default()
+    });
+
+    let caption_pill = container(
+        text(caption)
+            .size(12)
+            .color(Color::from_rgba8(241, 245, 249, 0.88)),
+    )
+    .padding([4, 12])
+    .style(|_t| container::Style {
+        background: Some(Background::Color(Color::from_rgba8(10, 12, 18, 0.72))),
+        border: Border {
+            color: Color::from_rgba8(255, 255, 255, 0.08),
+            width: 1.0,
+            radius: Radius::from(10.0),
+        },
+        ..Default::default()
+    });
+
+    let mut bottom_hud = column![caption_pill, pill_bar]
+        .spacing(6)
+        .align_x(Alignment::Center);
+
+    if session.show_filmstrip && !session.items.is_empty() {
+        bottom_hud = bottom_hud.push(render_filmstrip(state, tokens));
+    }
+
+    let hud_overlay = container(
+        column![
+            Space::new().height(Length::Fill),
+            bottom_hud,
+        ]
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Alignment::Center)
+        .padding([0, 16]),
+    )
+    .padding(14)
+    .width(Length::Fill)
+    .height(Length::Fill);
+
+    let viewer_stack: Element<'_, Message> = stack![canvas_widget, hud_overlay]
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into();
+
+    if state.show_info_panel {
         if let Some(photo) = &state.active_photo {
-            row![
-                canvas_widget,
+            return row![
+                viewer_stack,
                 render_metadata_panel(&photo.metadata, tokens),
             ]
             .width(Length::Fill)
             .height(Length::Fill)
-            .into()
-        } else {
-            canvas_widget
+            .into();
         }
-    } else {
-        canvas_widget
-    };
-
-    let mut layout = column![toolbar, main_body];
-    if session.show_filmstrip && !session.items.is_empty() {
-        layout = layout.push(render_filmstrip(session, tokens));
     }
 
-    layout.width(Length::Fill).height(Length::Fill).into()
+    viewer_stack
 }

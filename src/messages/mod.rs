@@ -89,4 +89,10 @@ pub enum Message {
     FileDropped(PathBuf),
     RegisterWindowsAssociations,
     UnregisterWindowsAssociations,
+    WindowDrag,
+    WindowMinimize,
+    WindowToggleMaximize,
+    WindowClose,
+    ApplyBackdrop(u64),
+    ViewerFrameTick,
 }

@@ -8,10 +8,18 @@ use tiya_core::Dimensions;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum ViewerBackground {
     #[default]
+    DarkBlur,
     Obsidian,
     Checkerboard,
     Slate,
     LightPaper,
+}
+
+/// Cubic ease-out curve for smooth Picasa-style photo open & zoom animations.
+#[inline]
+pub fn ease_out_cubic(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
 }
 
 /// Viewport transform state for the active photo.

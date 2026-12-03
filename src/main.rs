@@ -34,9 +34,12 @@ fn main() -> iced::Result {
     )
     .title("Tiya Photos")
     .theme(app::TiyaPhotosApp::theme)
+    .style(app::TiyaPhotosApp::style)
     .subscription(app::TiyaPhotosApp::subscription)
     .window(iced::window::Settings {
         size: iced::Size::new(1280.0, 820.0),
+        decorations: false,
+        transparent: true,
         icon: window_icon,
         ..Default::default()
     })

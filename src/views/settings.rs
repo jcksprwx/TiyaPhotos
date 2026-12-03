@@ -31,6 +31,7 @@ pub fn render_settings(state: &AppState, tokens: TiyaTokens) -> Element<'_, Mess
     }
 
     let bg_options = [
+        (ViewerBackground::DarkBlur, "Dark Blur"),
         (ViewerBackground::Obsidian, "Obsidian"),
         (ViewerBackground::Checkerboard, "Checkerboard"),
         (ViewerBackground::Slate, "Slate"),

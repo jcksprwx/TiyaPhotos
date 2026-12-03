@@ -19,8 +19,8 @@ use tiya_editor::{apply_adjustments, export_rgba_to_path, EditHistory};
 use tiya_gallery::{
     filter_and_sort, find_duplicate_groups, visible_range, GalleryFilter, SortOrder,
 };
-use tiya_viewer::{ViewerSession, ViewportTransform};
-use tiya_windows::LaunchArgs;
+use tiya_viewer::{ViewerBackground, ViewerSession, ViewportTransform};
+use tiya_windows::{enable_dark_blur_backdrop, LaunchArgs};
 
 pub struct TiyaPhotosApp {
     state: AppState,
@@ -45,13 +45,20 @@ impl TiyaPhotosApp {
             Message::DatabaseReady,
         );
 
+        let backdrop_task = window::oldest().and_then(|id| {
+            window::raw_id::<Message>(id).map(Message::ApplyBackdrop)
+        });
+
         let open_task = if let Some(path) = launch_args.initial_path {
-            app.open_path(path)
+            Task::batch([
+                window::oldest().and_then(|id| window::maximize(id, true)),
+                app.open_path(path),
+            ])
         } else {
             Task::none()
         };
 
-        (app, Task::batch([db_task, open_task]))
+        (app, Task::batch([db_task, backdrop_task, open_task]))
     }
 
     fn persist_settings(&self) -> Task<Message> {
@@ -74,6 +81,7 @@ impl TiyaPhotosApp {
         let idx = items.iter().position(|p| p == &path).unwrap_or(0);
         self.state.viewer_session = ViewerSession::from_items(items, idx);
         self.state.in_viewer = true;
+        self.state.viewer_open_progress = 0.0;
 
         let mark_task = if let Some(db) = self.state.db.clone() {
             let p = path.clone();
@@ -88,7 +96,31 @@ impl TiyaPhotosApp {
             Task::none()
         };
 
-        Task::batch([self.load_current_viewer_photo(), mark_task])
+        let filmstrip_thumbs = self.schedule_filmstrip_thumbnails();
+        Task::batch([self.load_current_viewer_photo(), mark_task, filmstrip_thumbs])
+    }
+
+    fn schedule_filmstrip_thumbnails(&mut self) -> Task<Message> {
+        let session = &self.state.viewer_session;
+        let start = session.current_index.saturating_sub(6);
+        let end = (session.current_index + 7).min(session.items.len());
+        let mut tasks = Vec::new();
+        for idx in start..end {
+            let path = &session.items[idx];
+            if self.state.thumbnails.contains_key(path)
+                || self.state.pending_thumbnails.contains(path)
+            {
+                continue;
+            }
+            self.state.pending_thumbnails.insert(path.clone());
+            let p = path.clone();
+            let cache = Arc::clone(&self.state.disk_cache);
+            tasks.push(Task::perform(
+                async move { load_thumbnail_async(p, 0, 128, cache).await },
+                Message::ThumbnailLoaded,
+            ));
+        }
+        Task::batch(tasks)
     }
 
     fn load_current_viewer_photo(&mut self) -> Task<Message> {
@@ -479,6 +511,7 @@ impl TiyaPhotosApp {
                     self.state.viewer_session.transform.zoom = fit;
                     self.state.viewer_session.transform.pan_x = 0.0;
                     self.state.viewer_session.transform.pan_y = 0.0;
+                    self.state.viewer_open_progress = 0.0;
                     self.state.active_image_handle = Some(iced_image::Handle::from_rgba(
                         loaded.dimensions.width,
                         loaded.dimensions.height,
@@ -725,6 +758,27 @@ impl TiyaPhotosApp {
                     }
                 }
             }
+            Message::WindowDrag => {
+                return window::oldest().and_then(window::drag);
+            }
+            Message::WindowMinimize => {
+                return window::oldest().and_then(|id| window::minimize(id, true));
+            }
+            Message::WindowToggleMaximize => {
+                return window::oldest().and_then(window::toggle_maximize);
+            }
+            Message::WindowClose => {
+                return window::oldest().and_then(window::close);
+            }
+            Message::ApplyBackdrop(raw_hwnd) => {
+                enable_dark_blur_backdrop(raw_hwnd);
+            }
+            Message::ViewerFrameTick => {
+                if self.state.viewer_open_progress < 1.0 {
+                    self.state.viewer_open_progress =
+                        (self.state.viewer_open_progress + 0.08).min(1.0);
+                }
+            }
         }
         Task::none()
     }
@@ -736,6 +790,10 @@ impl TiyaPhotosApp {
         })];
 
         if self.state.in_viewer {
+            if self.state.viewer_open_progress < 1.0 {
+                subs.push(window::frames().map(|_| Message::ViewerFrameTick));
+            }
+
             subs.push(keyboard::listen().filter_map(|event| match event {
                 keyboard::Event::KeyPressed { key, modifiers, .. } => {
                     crate::shortcuts::handle_key_pressed(key, modifiers)
@@ -773,6 +831,20 @@ impl TiyaPhotosApp {
             self.state.settings.theme_mode,
             self.state.settings.accent_color,
         )
+    }
+
+    pub fn style(&self, theme: &Theme) -> iced::theme::Style {
+        let bg = if self.state.in_viewer
+            && self.state.settings.viewer_background == ViewerBackground::DarkBlur
+        {
+            iced::Color::from_rgba8(6, 8, 14, 0.72)
+        } else {
+            theme.palette().background
+        };
+        iced::theme::Style {
+            background_color: bg,
+            text_color: theme.palette().text,
+        }
     }
 }
 
