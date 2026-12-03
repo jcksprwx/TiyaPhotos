@@ -35,25 +35,25 @@ impl DecodedImage {
 
 /// Accurately reports which formats have active decoders in this build.
 pub const fn is_format_supported(format: ImageFormat) -> bool {
-    matches!(
-        format,
+    match format {
         ImageFormat::Jpeg
-            | ImageFormat::Png
-            | ImageFormat::Bmp
-            | ImageFormat::Gif
-            | ImageFormat::Tiff
-            | ImageFormat::WebP
-            | ImageFormat::Svg
-            | ImageFormat::Ico
-            | ImageFormat::Psd
-            | ImageFormat::Dds
-            | ImageFormat::SonyArw
-            | ImageFormat::CanonCr2
-            | ImageFormat::CanonCr3
-            | ImageFormat::NikonNef
-            | ImageFormat::FujifilmRaf
-            | ImageFormat::AdobeDng
-    )
+        | ImageFormat::Png
+        | ImageFormat::Bmp
+        | ImageFormat::Gif
+        | ImageFormat::Tiff
+        | ImageFormat::WebP
+        | ImageFormat::Svg
+        | ImageFormat::Ico
+        | ImageFormat::Psd
+        | ImageFormat::Dds
+        | ImageFormat::SonyArw
+        | ImageFormat::CanonCr2
+        | ImageFormat::CanonCr3
+        | ImageFormat::NikonNef
+        | ImageFormat::FujifilmRaf
+        | ImageFormat::AdobeDng => true,
+        ImageFormat::Heic | ImageFormat::Avif => cfg!(windows),
+    }
 }
 
 /// Probe image format from path extension.
@@ -91,6 +91,7 @@ pub fn decode_bytes(bytes: &[u8], path_hint: Option<&Path>) -> TiyaResult<Decode
         ImageFormat::Svg => decoders::decode_svg(bytes, 2048),
         ImageFormat::Psd => decoders::decode_psd(bytes),
         ImageFormat::Dds => decoders::decode_dds(bytes),
+        ImageFormat::Heic | ImageFormat::Avif => decoders::decode_wic(bytes, format),
         fmt if fmt.is_raw() => decoders::decode_raw(bytes, fmt),
         _ => decoders::decode_standard_raster(bytes, format),
     }
@@ -127,7 +128,8 @@ mod tests {
         assert!(is_format_supported(ImageFormat::NikonNef));
         assert!(is_format_supported(ImageFormat::FujifilmRaf));
         assert!(is_format_supported(ImageFormat::AdobeDng));
-        assert!(!is_format_supported(ImageFormat::Heic));
+        assert_eq!(is_format_supported(ImageFormat::Heic), cfg!(windows));
+        assert_eq!(is_format_supported(ImageFormat::Avif), cfg!(windows));
     }
 
     #[test]
@@ -210,5 +212,8 @@ mod tests {
 
         let corrupt_arw = b"II*\x00CORRUPT_ARW";
         assert!(decode_bytes(corrupt_arw, Some(Path::new("bad.arw"))).is_err());
+
+        let corrupt_heic = b"\x00\x00\x00\x18ftypheicCORRUPT";
+        assert!(decode_bytes(corrupt_heic, Some(Path::new("bad.heic"))).is_err());
     }
 }

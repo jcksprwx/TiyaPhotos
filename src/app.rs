@@ -165,7 +165,9 @@ impl TiyaPhotosApp {
             |_| Message::AnimationTick,
         );
 
-        Task::batch([decode_task, preload_task])
+        let filmstrip_task = self.schedule_filmstrip_thumbnails();
+
+        Task::batch([decode_task, preload_task, filmstrip_task])
     }
 
     fn schedule_visible_thumbnails(&mut self) -> Task<Message> {

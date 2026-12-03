@@ -25,8 +25,19 @@ pub fn decode_standard_raster(bytes: &[u8], format: ImageFormat) -> TiyaResult<D
         }
     };
 
-    let dyn_img = image::load_from_memory_with_format(bytes, img_fmt)
-        .map_err(|e| TiyaError::Decode(e.to_string()))?;
+    let dyn_img = match image::load_from_memory_with_format(bytes, img_fmt) {
+        Ok(img) => img,
+        Err(first_err) => match image::load_from_memory(bytes) {
+            Ok(img) => img,
+            Err(_) => {
+                #[cfg(windows)]
+                if let Ok(wic) = decode_wic(bytes, format) {
+                    return Ok(wic);
+                }
+                return Err(TiyaError::Decode(first_err.to_string()));
+            }
+        },
+    };
     let rgba = dyn_img.to_rgba8();
     let (width, height) = rgba.dimensions();
 
@@ -222,4 +233,91 @@ pub fn decode_raw(bytes: &[u8], format: ImageFormat) -> TiyaResult<DecodedImage>
         format,
         frames: Vec::new(),
     })
+}
+
+
+/// Decode HEIC / HEIF / AVIF (or fallback raster) using Windows Imaging Component (WIC).
+#[cfg(windows)]
+pub fn decode_wic(bytes: &[u8], format: ImageFormat) -> TiyaResult<DecodedImage> {
+    use windows::Win32::Graphics::Imaging::{
+        CLSID_WICImagingFactory, GUID_WICPixelFormat32bppRGBA, IWICImagingFactory,
+        WICBitmapDitherTypeNone, WICBitmapPaletteTypeMedianCut, WICDecodeMetadataCacheOnDemand,
+    };
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+    };
+
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let factory: IWICImagingFactory =
+            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)
+                .map_err(|e| TiyaError::Decode(format!("WIC factory error: {e}")))?;
+
+        let stream = factory
+            .CreateStream()
+            .map_err(|e| TiyaError::Decode(format!("WIC stream error: {e}")))?;
+        stream
+            .InitializeFromMemory(bytes)
+            .map_err(|e| TiyaError::Decode(format!("WIC memory stream error: {e}")))?;
+
+        let decoder = factory
+            .CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)
+            .map_err(|e| {
+                TiyaError::Decode(format!(
+                    "WIC decoder unavailable for {} (install Windows HEIF/AV1 extension if missing): {e}",
+                    format.display_name()
+                ))
+            })?;
+
+        let frame = decoder
+            .GetFrame(0)
+            .map_err(|e| TiyaError::Decode(format!("WIC GetFrame error: {e}")))?;
+
+        let mut width = 0u32;
+        let mut height = 0u32;
+        frame
+            .GetSize(&mut width, &mut height)
+            .map_err(|e| TiyaError::Decode(format!("WIC GetSize error: {e}")))?;
+
+        let converter = factory
+            .CreateFormatConverter()
+            .map_err(|e| TiyaError::Decode(format!("WIC converter error: {e}")))?;
+        converter
+            .Initialize(
+                &frame,
+                &GUID_WICPixelFormat32bppRGBA,
+                WICBitmapDitherTypeNone,
+                None,
+                0.0,
+                WICBitmapPaletteTypeMedianCut,
+            )
+            .map_err(|e| TiyaError::Decode(format!("WIC convert init error: {e}")))?;
+
+        let stride = width
+            .checked_mul(4)
+            .ok_or_else(|| TiyaError::Decode("Image dimensions overflow".into()))?;
+        let buf_len = (stride as usize)
+            .checked_mul(height as usize)
+            .ok_or_else(|| TiyaError::Decode("Image buffer size overflow".into()))?;
+        let mut rgba8 = vec![0u8; buf_len];
+
+        converter
+            .CopyPixels(std::ptr::null(), stride, &mut rgba8)
+            .map_err(|e| TiyaError::Decode(format!("WIC CopyPixels error: {e}")))?;
+
+        Ok(DecodedImage {
+            dimensions: Dimensions::new(width, height),
+            rgba8,
+            format,
+            frames: Vec::new(),
+        })
+    }
+}
+
+#[cfg(not(windows))]
+pub fn decode_wic(_bytes: &[u8], format: ImageFormat) -> TiyaResult<DecodedImage> {
+    Err(TiyaError::UnsupportedFormat(format!(
+        "{} requires Windows WIC codec",
+        format.display_name()
+    )))
 }

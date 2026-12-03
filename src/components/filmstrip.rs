@@ -29,16 +29,16 @@ pub fn render_filmstrip(state: &AppState, tokens: TiyaTokens) -> Element<'_, Mes
                     .unwrap_or("IMG")
                     .to_ascii_uppercase();
                 container(text(ext).size(9).color(tokens.text_secondary))
-                    .width(Length::Fixed(42.0))
-                    .height(Length::Fixed(42.0))
-                    .center_x(Length::Fill)
-                    .center_y(Length::Fill)
+                    .center_x(Length::Fixed(42.0))
+                    .center_y(Length::Fixed(42.0))
                     .into()
             };
 
         strip = strip.push(
             button(thumb_content)
                 .padding(2)
+                .width(Length::Fixed(46.0))
+                .height(Length::Fixed(46.0))
                 .style(move |_t, status| {
                     let border_color = if active {
                         tokens.accent
