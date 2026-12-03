@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tiya_core::CancellationToken;
 use tiya_database::Database;
-use tiya_editor::{apply_adjustments, export_rgba_to_path, EditHistory};
+use tiya_editor::{apply_adjustments, export_rgba_to_path, make_editor_preview, EditHistory};
 use tiya_gallery::{
     filter_and_sort, find_duplicate_groups, visible_range, GalleryFilter, SortOrder,
 };
@@ -145,6 +145,14 @@ impl TiyaPhotosApp {
         self.state.decode_cancel = Some(cancel.clone());
         self.state.viewer_error = None;
         self.state.active_anim_frame = 0;
+        if self
+            .state
+            .active_photo
+            .as_ref()
+            .is_some_and(|p| p.path != path)
+        {
+            self.state.active_photo = None;
+        }
 
         let mut need_preview = false;
         if let Some(cached) = self.state.memory_cache.get_decoded(&path) {
@@ -272,12 +280,17 @@ impl TiyaPhotosApp {
         Task::batch(tasks)
     }
 
-    fn render_editor_preview(&self) -> Task<Message> {
-        let Some(photo) = &self.state.active_photo else {
+    fn render_editor_preview(&mut self) -> Task<Message> {
+        let (src_dims, src_rgba) = if let Some((dims, rgba)) = &self.state.editor_preview_rgba {
+            (*dims, Arc::clone(rgba))
+        } else if let Some(photo) = &self.state.active_photo {
+            (photo.dimensions, Arc::clone(&photo.rgba8))
+        } else {
             return Task::none();
         };
-        let src_rgba = photo.rgba8.clone();
-        let src_dims = photo.dimensions;
+
+        self.state.editor_render_seq = self.state.editor_render_seq.wrapping_add(1);
+        let seq = self.state.editor_render_seq;
         let adj = *self.state.edit_history.current();
 
         Task::perform(
@@ -289,7 +302,7 @@ impl TiyaPhotosApp {
                 .await
                 .unwrap_or((src_dims.width, src_dims.height, Vec::new()))
             },
-            |(w, h, rgba)| Message::EditorRendered(w, h, rgba),
+            move |(w, h, rgba)| Message::EditorRendered(seq, w, h, rgba),
         )
     }
 
@@ -605,6 +618,23 @@ impl TiyaPhotosApp {
                     self.state.active_image_dimensions = loaded.dimensions;
                     self.state.active_photo = Some(loaded);
                     self.state.viewer_error = None;
+                    if self.state.in_editor {
+                        if let Some(photo) = &self.state.active_photo {
+                            let (pdims, prgba) =
+                                make_editor_preview(&photo.rgba8, photo.dimensions, 1400);
+                            self.state.edited_image_handle = Some(iced_image::Handle::from_rgba(
+                                pdims.width,
+                                pdims.height,
+                                prgba.clone(),
+                            ));
+                            self.state.editor_preview_rgba = Some((pdims, Arc::new(prgba)));
+                            self.state.editor_status = None;
+                        }
+                        return Task::batch([
+                            self.schedule_filmstrip_thumbnails(),
+                            self.render_editor_preview(),
+                        ]);
+                    }
                     return self.schedule_filmstrip_thumbnails();
                 }
             }
@@ -802,12 +832,25 @@ impl TiyaPhotosApp {
             }
             // Editor
             Message::EnterEditor => {
-                if self.state.active_photo.is_some() {
+                if self.state.active_photo.is_some() || self.state.active_image_handle.is_some() {
                     self.state.in_editor = true;
                     self.state.edit_history = EditHistory::default();
-                    self.state.edited_image_handle = self.state.active_image_handle.clone();
                     self.state.editor_show_before = false;
-                    self.state.editor_status = None;
+                    if let Some(photo) = &self.state.active_photo {
+                        let (pdims, prgba) =
+                            make_editor_preview(&photo.rgba8, photo.dimensions, 1400);
+                        self.state.edited_image_handle = Some(iced_image::Handle::from_rgba(
+                            pdims.width,
+                            pdims.height,
+                            prgba.clone(),
+                        ));
+                        self.state.editor_preview_rgba = Some((pdims, Arc::new(prgba)));
+                        self.state.editor_status = None;
+                    } else {
+                        self.state.editor_preview_rgba = None;
+                        self.state.edited_image_handle = self.state.active_image_handle.clone();
+                        self.state.editor_status = Some("Loading full resolution...".into());
+                    }
                 }
             }
             Message::ExitEditor => {
@@ -835,8 +878,8 @@ impl TiyaPhotosApp {
             Message::EditorToggleBeforeAfter => {
                 self.state.editor_show_before = !self.state.editor_show_before;
             }
-            Message::EditorRendered(w, h, rgba) => {
-                if !rgba.is_empty() {
+            Message::EditorRendered(seq, w, h, rgba) => {
+                if seq == self.state.editor_render_seq && !rgba.is_empty() {
                     self.state.edited_image_handle =
                         Some(iced_image::Handle::from_rgba(w, h, rgba));
                 }

@@ -83,7 +83,7 @@ pub enum Message {
     EditorRedo,
     EditorReset,
     EditorToggleBeforeAfter,
-    EditorRendered(u32, u32, Vec<u8>),
+    EditorRendered(u64, u32, u32, Vec<u8>),
     EditorSaveCopyDialog,
     EditorExportPath(Option<PathBuf>),
     EditorExportFinished(Result<String, String>),

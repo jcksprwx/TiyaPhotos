@@ -120,6 +120,31 @@ impl EditHistory {
     }
 }
 
+/// Downscale a full-resolution RGBA8 image to a fast interactive editor preview buffer.
+pub fn make_editor_preview(
+    src_rgba: &[u8],
+    src_dims: Dimensions,
+    max_dim: u32,
+) -> (Dimensions, Vec<u8>) {
+    let w = src_dims.width.max(1);
+    let h = src_dims.height.max(1);
+    let max_dim = max_dim.max(256);
+    if w <= max_dim && h <= max_dim {
+        return (src_dims, src_rgba.to_vec());
+    }
+    let Some(buf) = ImageBuffer::<Rgba<u8>, _>::from_raw(w, h, src_rgba.to_vec()) else {
+        return (src_dims, src_rgba.to_vec());
+    };
+    let resized = image::DynamicImage::ImageRgba8(buf).resize(
+        max_dim,
+        max_dim,
+        image::imageops::FilterType::Triangle,
+    );
+    let rgba = resized.to_rgba8();
+    let (rw, rh) = rgba.dimensions();
+    (Dimensions::new(rw, rh), rgba.into_raw())
+}
+
 /// Apply nondestructive adjustments in parallel using Rayon, returning `(Dimensions, rgba8)`.
 pub fn apply_adjustments(
     src_rgba: &[u8],
