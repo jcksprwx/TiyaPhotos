@@ -6,8 +6,13 @@ use crate::theme::TiyaTokens;
 use iced::border::Radius;
 use iced::mouse;
 use iced::widget::canvas::{self, Canvas, Event, Frame, Geometry};
-use iced::widget::{button, column, container, image as iced_image, row, stack, text, Space};
-use iced::{Alignment, Background, Border, Color, Element, Length, Point, Rectangle, Renderer, Size, Theme};
+use iced::widget::{
+    button, column, container, image as iced_image, row, rule, stack, text, tooltip, Space,
+};
+use iced::{
+    Alignment, Background, Border, Color, Element, Length, Point, Rectangle, Renderer, Shadow,
+    Size, Theme, Vector,
+};
 use tiya_core::Dimensions;
 use tiya_viewer::{ease_out_cubic, ViewerBackground, ViewportTransform};
 
@@ -203,32 +208,131 @@ impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
 
 fn hud_btn<'a>(
     label: &'a str,
+    detail: &'a str,
     active: bool,
+    is_danger: bool,
     tokens: TiyaTokens,
     msg: Message,
 ) -> Element<'a, Message> {
-    button(text(label).size(12))
-        .padding([6, 10])
+    let btn = button(text(label).size(12))
+        .padding([7, 11])
         .style(move |_t, status| {
-            let bg = if active {
-                tokens.accent
+            let (bg, border_color, text_color, shadow) = if active {
+                (
+                    tokens.accent,
+                    Color::from_rgba8(255, 255, 255, 0.28),
+                    Color::WHITE,
+                    Shadow {
+                        color: Color {
+                            a: 0.45,
+                            ..tokens.accent
+                        },
+                        offset: Vector::new(0.0, 2.0),
+                        blur_radius: 10.0,
+                    },
+                )
+            } else if matches!(status, button::Status::Pressed) {
+                (
+                    if is_danger {
+                        Color::from_rgb8(0xBE, 0x12, 0x3C)
+                    } else {
+                        Color {
+                            a: 0.34,
+                            ..tokens.accent
+                        }
+                    },
+                    Color::from_rgba8(255, 255, 255, 0.24),
+                    Color::WHITE,
+                    Shadow::default(),
+                )
             } else if matches!(status, button::Status::Hovered) {
-                Color::from_rgba8(255, 255, 255, 0.14)
+                (
+                    if is_danger {
+                        Color::from_rgba8(0xE1, 0x1D, 0x48, 0.85)
+                    } else {
+                        Color {
+                            a: 0.22,
+                            ..tokens.accent
+                        }
+                    },
+                    if is_danger {
+                        Color::from_rgba8(255, 160, 180, 0.5)
+                    } else {
+                        Color {
+                            a: 0.65,
+                            ..tokens.accent
+                        }
+                    },
+                    Color::WHITE,
+                    Shadow {
+                        color: if is_danger {
+                            Color::from_rgba8(0xE1, 0x1D, 0x48, 0.35)
+                        } else {
+                            Color {
+                                a: 0.30,
+                                ..tokens.accent
+                            }
+                        },
+                        offset: Vector::new(0.0, 2.0),
+                        blur_radius: 8.0,
+                    },
+                )
             } else {
-                Color::TRANSPARENT
+                (
+                    Color::TRANSPARENT,
+                    Color::TRANSPARENT,
+                    Color::from_rgb8(0xE2, 0xE8, 0xF0),
+                    Shadow::default(),
+                )
             };
             button::Style {
                 background: Some(Background::Color(bg)),
-                text_color: Color::from_rgb8(0xF1, 0xF5, 0xF9),
+                text_color,
                 border: Border {
-                    color: Color::TRANSPARENT,
-                    width: 0.0,
-                    radius: Radius::from(8.0),
+                    color: border_color,
+                    width: 1.0,
+                    radius: Radius::from(10.0),
                 },
+                shadow,
                 ..Default::default()
             }
         })
-        .on_press(msg)
+        .on_press(msg);
+
+    let tip = container(
+        text(detail)
+            .size(11)
+            .color(Color::from_rgb8(0xF8, 0xFA, 0xFC)),
+    )
+    .padding([5, 10])
+    .style(move |_t| container::Style {
+        background: Some(Background::Color(Color::from_rgba8(12, 15, 24, 0.94))),
+        border: Border {
+            color: Color {
+                a: 0.45,
+                ..tokens.accent
+            },
+            width: 1.0,
+            radius: Radius::from(8.0),
+        },
+        shadow: Shadow {
+            color: Color::from_rgba8(0, 0, 0, 0.5),
+            offset: Vector::new(0.0, 4.0),
+            blur_radius: 12.0,
+        },
+        ..Default::default()
+    });
+
+    tooltip(btn, tip, tooltip::Position::Top)
+        .gap(8)
+        .delay(iced::time::Duration::from_millis(120))
+        .into()
+}
+
+fn hud_divider<'a>() -> Element<'a, Message> {
+    container(rule::vertical(1))
+        .height(Length::Fixed(18.0))
+        .padding([0, 3])
         .into()
 }
 
@@ -286,37 +390,83 @@ pub fn render_viewer(state: &AppState, tokens: TiyaTokens) -> Element<'_, Messag
         .into()
     };
 
+    let is_actual_size =
+        !session.fit_to_window && (session.transform.zoom - 1.0).abs() < 0.01;
+
     // Floating Picasa-style bottom pill toolbar
     let pill_bar = container(
         row![
-            hud_btn("<", false, tokens, Message::ViewerPrev),
-            hud_btn(">", false, tokens, Message::ViewerNext),
-            hud_btn("Fit", false, tokens, Message::ViewerFit),
-            hud_btn("1:1", false, tokens, Message::ViewerActualSize),
-            hud_btn("Rot L", false, tokens, Message::ViewerRotateLeft),
-            hud_btn("Rot R", false, tokens, Message::ViewerRotateRight),
-            hud_btn("Flip", false, tokens, Message::ViewerFlipHorizontal),
+            hud_btn("<", "Previous Photo (←)", false, false, tokens, Message::ViewerPrev),
+            hud_btn(">", "Next Photo (→)", false, false, tokens, Message::ViewerNext),
+            hud_divider(),
+            hud_btn(
+                "Fit",
+                "Fit to Window (F)",
+                session.fit_to_window,
+                false,
+                tokens,
+                Message::ViewerFit
+            ),
+            hud_btn(
+                "1:1",
+                "Actual Size 100% (A)",
+                is_actual_size,
+                false,
+                tokens,
+                Message::ViewerActualSize
+            ),
+            hud_divider(),
+            hud_btn("Rot L", "Rotate Left 90° (L)", false, false, tokens, Message::ViewerRotateLeft),
+            hud_btn("Rot R", "Rotate Right 90° (R)", false, false, tokens, Message::ViewerRotateRight),
+            hud_btn(
+                "Flip",
+                "Flip Horizontal (H)",
+                session.transform.flip_horizontal,
+                false,
+                tokens,
+                Message::ViewerFlipHorizontal
+            ),
+            hud_divider(),
             hud_btn(
                 if session.slideshow_active { "Pause" } else { "Play" },
+                if session.slideshow_active {
+                    "Pause Slideshow (Space)"
+                } else {
+                    "Start Slideshow (Space)"
+                },
                 session.slideshow_active,
+                false,
                 tokens,
                 Message::ViewerToggleSlideshow
             ),
-            hud_btn("Info", state.show_info_panel, tokens, Message::ViewerToggleInfo),
-            hud_btn("Edit", false, tokens, Message::EnterEditor),
-            hud_btn("Library", false, tokens, Message::ExitViewer),
-            hud_btn("✕", false, tokens, Message::WindowClose),
+            hud_btn(
+                "Info",
+                "EXIF & Camera Inspector (I)",
+                state.show_info_panel,
+                false,
+                tokens,
+                Message::ViewerToggleInfo
+            ),
+            hud_btn("Edit", "Open Photo Studio Editor", false, false, tokens, Message::EnterEditor),
+            hud_btn("Library", "Back to Photo Library (Esc)", false, false, tokens, Message::ExitViewer),
+            hud_divider(),
+            hud_btn("✕", "Close Tiya Photos", false, true, tokens, Message::WindowClose),
         ]
-        .spacing(2)
+        .spacing(3)
         .align_y(Alignment::Center),
     )
-    .padding([4, 8])
+    .padding([6, 10])
     .style(|_t| container::Style {
-        background: Some(Background::Color(Color::from_rgba8(14, 17, 26, 0.86))),
+        background: Some(Background::Color(Color::from_rgba8(14, 17, 26, 0.90))),
         border: Border {
-            color: Color::from_rgba8(255, 255, 255, 0.14),
+            color: Color::from_rgba8(255, 255, 255, 0.16),
             width: 1.0,
-            radius: Radius::from(14.0),
+            radius: Radius::from(18.0),
+        },
+        shadow: Shadow {
+            color: Color::from_rgba8(0, 0, 0, 0.45),
+            offset: Vector::new(0.0, 8.0),
+            blur_radius: 24.0,
         },
         ..Default::default()
     });
