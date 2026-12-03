@@ -1,0 +1,15 @@
+[package]
+name = "tiya-cache"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+tiya-core.workspace = true
+tiya-image.workspace = true
+image.workspace = true
+lru.workspace = true
+parking_lot.workspace = true
+blake3.workspace = true
+tokio.workspace = true

@@ -1,0 +1,15 @@
+[package]
+name = "tiya-database"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+tiya-core.workspace = true
+tiya-gallery = { path = "../tiya-gallery" }
+sqlx.workspace = true
+tokio.workspace = true
+chrono.workspace = true
+tracing.workspace = true
+serde.workspace = true

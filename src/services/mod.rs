@@ -1,0 +1,216 @@
+//! Background async services (image decoding, preloading, folder scanning, thumbnailing).
+
+use directories::ProjectDirs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::UNIX_EPOCH;
+use tiya_cache::{get_or_generate_thumbnail, DiskThumbnailCache, MemoryImageCache, ThumbnailData};
+use tiya_core::{CancellationToken, Dimensions, ImageFormat, TiyaError, TiyaResult};
+use tiya_gallery::GalleryItem;
+use tiya_image::{decode_path, probe_format, AnimationFrame};
+use tiya_metadata::{extract_from_path, PhotoMetadata};
+use walkdir::WalkDir;
+
+/// Lightweight decoded payload sent from background workers to the UI thread.
+#[derive(Debug, Clone)]
+pub struct LoadedPhoto {
+    pub path: PathBuf,
+    pub dimensions: Dimensions,
+    pub format: ImageFormat,
+    pub rgba8: Vec<u8>,
+    pub frames: Vec<AnimationFrame>,
+    pub metadata: PhotoMetadata,
+}
+
+/// Thumbnail payload returned to the gallery UI.
+#[derive(Debug, Clone)]
+pub struct LoadedThumbnail {
+    pub path: PathBuf,
+    pub thumb: ThumbnailData,
+}
+
+/// Resolve the default persistent thumbnail cache directory for Tiya Photos.
+pub fn default_disk_cache_dir() -> PathBuf {
+    ProjectDirs::from("com", "Tiya Software", "Tiya Photos")
+        .map(|d| d.cache_dir().join("thumbnails"))
+        .unwrap_or_else(|| std::env::temp_dir().join("tiya-photos-cache").join("thumbnails"))
+}
+
+/// Resolve the default SQLite library database path for Tiya Photos.
+pub fn default_database_path() -> PathBuf {
+    ProjectDirs::from("com", "Tiya Software", "Tiya Photos")
+        .map(|d| d.data_local_dir().join("tiya_library.db"))
+        .unwrap_or_else(|| std::env::temp_dir().join("tiya-photos-db").join("tiya_library.db"))
+}
+
+/// Start a `notify` filesystem watcher on `folder` that invokes `on_change` on create/modify/remove.
+pub fn start_folder_watcher(
+    folder: &Path,
+    on_change: impl Fn() + Send + 'static,
+) -> Option<notify::RecommendedWatcher> {
+    use notify::{RecursiveMode, Watcher};
+    let mut watcher =
+        notify::recommended_watcher(move |res: Result<notify::Event, notify::Error>| {
+            if let Ok(ev) = res {
+                if matches!(
+                    ev.kind,
+                    notify::EventKind::Create(_)
+                        | notify::EventKind::Modify(_)
+                        | notify::EventKind::Remove(_)
+                ) {
+                    on_change();
+                }
+            }
+        })
+        .ok()?;
+    watcher.watch(folder, RecursiveMode::Recursive).ok()?;
+    Some(watcher)
+}
+
+/// Discover supported image siblings in the same directory as `target`.
+pub fn discover_folder_images(target: &Path) -> Vec<PathBuf> {
+    let dir = if target.is_dir() {
+        target
+    } else {
+        target.parent().unwrap_or(Path::new("."))
+    };
+
+    let mut items: Vec<PathBuf> = match std::fs::read_dir(dir) {
+        Ok(entries) => entries
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.is_file() && probe_format(p).is_some_and(tiya_image::is_format_supported))
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+
+    items.sort_by(|a, b| {
+        a.file_name()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .cmp(&b.file_name().unwrap_or_default().to_ascii_lowercase())
+    });
+
+    if items.is_empty() && target.is_file() {
+        items.push(target.to_path_buf());
+    }
+    items
+}
+
+/// Recursively scan a folder on a background thread without blocking the UI.
+pub async fn scan_folder_async(root: PathBuf) -> Vec<GalleryItem> {
+    tokio::task::spawn_blocking(move || {
+        let mut results = Vec::new();
+        for entry in WalkDir::new(&root)
+            .follow_links(false)
+            .into_iter()
+            .filter_map(|e| e.ok())
+        {
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let path = entry.path();
+            let Some(format) = probe_format(path).filter(|f| tiya_image::is_format_supported(*f))
+            else {
+                continue;
+            };
+            let meta = entry.metadata().ok();
+            let file_size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+            let modified_unix_secs = meta
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            let file_name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("image")
+                .to_string();
+
+            results.push(GalleryItem {
+                path: path.to_path_buf(),
+                file_name,
+                format,
+                file_size,
+                dimensions: None,
+                modified_unix_secs,
+                is_favorite: false,
+                is_trashed: false,
+            });
+        }
+        results
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// Generate or load a thumbnail asynchronously using the persistent disk cache.
+pub async fn load_thumbnail_async(
+    path: PathBuf,
+    modified_unix_secs: i64,
+    max_dim: u32,
+    disk_cache: Arc<DiskThumbnailCache>,
+) -> Option<LoadedThumbnail> {
+    tokio::task::spawn_blocking(move || {
+        get_or_generate_thumbnail(&path, modified_unix_secs, max_dim, Some(&disk_cache))
+            .ok()
+            .map(|thumb| LoadedThumbnail { path, thumb })
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Decode an image asynchronously on a blocking worker, respecting `cancel` and `cache`.
+pub async fn decode_photo_async(
+    path: PathBuf,
+    cache: Arc<MemoryImageCache>,
+    cancel: CancellationToken,
+) -> TiyaResult<LoadedPhoto> {
+    if cancel.is_cancelled() {
+        return Err(TiyaError::Cancelled);
+    }
+
+    let result = tokio::task::spawn_blocking(move || -> TiyaResult<LoadedPhoto> {
+        if cancel.is_cancelled() {
+            return Err(TiyaError::Cancelled);
+        }
+
+        let decoded = decode_path(&path)?;
+        if cancel.is_cancelled() {
+            return Err(TiyaError::Cancelled);
+        }
+
+        cache.insert(path.clone(), decoded.rgba8.clone());
+        let metadata = extract_from_path(&path, Some(decoded.format), Some(decoded.dimensions));
+
+        Ok(LoadedPhoto {
+            path,
+            dimensions: decoded.dimensions,
+            format: decoded.format,
+            rgba8: decoded.rgba8,
+            frames: decoded.frames,
+            metadata,
+        })
+    })
+    .await
+    .map_err(|e| TiyaError::Decode(e.to_string()))??;
+
+    Ok(result)
+}
+
+/// Preload adjacent images into `MemoryImageCache` in the background.
+pub async fn preload_paths_async(paths: Vec<PathBuf>, cache: Arc<MemoryImageCache>) {
+    for path in paths {
+        if cache.get(&path).is_some() {
+            continue;
+        }
+        let c = Arc::clone(&cache);
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Ok(decoded) = decode_path(&path) {
+                c.insert(path, decoded.rgba8);
+            }
+        })
+        .await;
+    }
+}

@@ -1,0 +1,825 @@
+use crate::messages::Message;
+use crate::services::{
+    decode_photo_async, default_database_path, discover_folder_images, load_thumbnail_async,
+    preload_paths_async, scan_folder_async, start_folder_watcher,
+};
+use crate::settings::UserSettings;
+use crate::state::{AppState, NavSection};
+use chrono::Utc;
+use iced::keyboard;
+use iced::widget::image as iced_image;
+use iced::window;
+use iced::{Element, Subscription, Task, Theme};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+use tiya_core::CancellationToken;
+use tiya_database::Database;
+use tiya_editor::{apply_adjustments, export_rgba_to_path, EditHistory};
+use tiya_gallery::{
+    filter_and_sort, find_duplicate_groups, visible_range, GalleryFilter, SortOrder,
+};
+use tiya_viewer::{ViewerSession, ViewportTransform};
+use tiya_windows::LaunchArgs;
+
+pub struct TiyaPhotosApp {
+    state: AppState,
+}
+
+impl TiyaPhotosApp {
+    pub fn boot(launch_args: LaunchArgs) -> (Self, Task<Message>) {
+        let mut state = AppState::default();
+        state.launch_path = launch_args.initial_path.clone();
+        let mut app = Self { state };
+
+        let db_task = Task::perform(
+            async {
+                let db = Database::connect(&default_database_path())
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let photos = db.list_all_photos().await.unwrap_or_default();
+                let albums = db.list_albums().await.unwrap_or_default();
+                let settings_json = db.load_settings_json().await.unwrap_or(None);
+                Ok((db, photos, albums, settings_json))
+            },
+            Message::DatabaseReady,
+        );
+
+        let open_task = if let Some(path) = launch_args.initial_path {
+            app.open_path(path)
+        } else {
+            Task::none()
+        };
+
+        (app, Task::batch([db_task, open_task]))
+    }
+
+    fn persist_settings(&self) -> Task<Message> {
+        let Some(db) = self.state.db.clone() else {
+            return Task::none();
+        };
+        let Ok(json) = serde_json::to_string(&self.state.settings) else {
+            return Task::none();
+        };
+        Task::perform(
+            async move {
+                let _ = db.save_settings_json(&json).await;
+            },
+            |_| Message::AnimationTick,
+        )
+    }
+
+    fn open_path(&mut self, path: PathBuf) -> Task<Message> {
+        let items = discover_folder_images(&path);
+        let idx = items.iter().position(|p| p == &path).unwrap_or(0);
+        self.state.viewer_session = ViewerSession::from_items(items, idx);
+        self.state.in_viewer = true;
+
+        let mark_task = if let Some(db) = self.state.db.clone() {
+            let p = path.clone();
+            let now = Utc::now().timestamp();
+            Task::perform(
+                async move {
+                    let _ = db.mark_viewed(&p, now).await;
+                },
+                |_| Message::AnimationTick,
+            )
+        } else {
+            Task::none()
+        };
+
+        Task::batch([self.load_current_viewer_photo(), mark_task])
+    }
+
+    fn load_current_viewer_photo(&mut self) -> Task<Message> {
+        if let Some(prev_cancel) = self.state.decode_cancel.take() {
+            prev_cancel.cancel();
+        }
+
+        let Some(path) = self.state.viewer_session.current_path().map(PathBuf::from) else {
+            return Task::none();
+        };
+
+        let cancel = CancellationToken::new();
+        self.state.decode_cancel = Some(cancel.clone());
+        self.state.viewer_error = None;
+        self.state.active_anim_frame = 0;
+
+        let cache = Arc::clone(&self.state.memory_cache);
+        let neighbors = self.state.viewer_session.preload_neighbors();
+        let preload_cache = Arc::clone(&self.state.memory_cache);
+
+        let decode_task = Task::perform(
+            async move {
+                decode_photo_async(path, cache, cancel)
+                    .await
+                    .map_err(|e| e.to_string())
+            },
+            Message::PhotoDecoded,
+        );
+
+        let preload_task = Task::perform(
+            async move {
+                preload_paths_async(neighbors, preload_cache).await;
+            },
+            |_| Message::AnimationTick,
+        );
+
+        Task::batch([decode_task, preload_task])
+    }
+
+    fn schedule_visible_thumbnails(&mut self) -> Task<Message> {
+        let filter = match self.state.active_section {
+            NavSection::Favorites => GalleryFilter::FavoritesOnly,
+            NavSection::Trash => GalleryFilter::TrashedOnly,
+            NavSection::Folders => match &self.state.active_folder {
+                Some(dir) => GalleryFilter::Folder(dir.clone()),
+                None => GalleryFilter::ActiveLibrary,
+            },
+            _ => GalleryFilter::ActiveLibrary,
+        };
+
+        let items_source = if self.state.active_section == NavSection::RecentlyViewed {
+            &self.state.recent_items
+        } else {
+            &self.state.library_items
+        };
+
+        let indices = filter_and_sort(
+            items_source,
+            &filter,
+            &self.state.search_query,
+            self.state.sort_by,
+            self.state.sort_order,
+        );
+
+        let cell_h = self.state.settings.thumbnail_size_px as f32 + 48.0 + 12.0;
+        let vis = visible_range(self.state.gallery_scroll_y, 760.0, cell_h, 5, indices.len(), 2);
+
+        let mut tasks = Vec::new();
+        let max_dim = self.state.settings.thumbnail_size_px.max(128);
+
+        for &item_idx in &indices[vis] {
+            let item = &items_source[item_idx];
+            if self.state.thumbnails.contains_key(&item.path)
+                || self.state.pending_thumbnails.contains(&item.path)
+            {
+                continue;
+            }
+            self.state.pending_thumbnails.insert(item.path.clone());
+            let path = item.path.clone();
+            let mtime = item.modified_unix_secs;
+            let cache = Arc::clone(&self.state.disk_cache);
+
+            tasks.push(Task::perform(
+                async move { load_thumbnail_async(path, mtime, max_dim, cache).await },
+                Message::ThumbnailLoaded,
+            ));
+
+            if tasks.len() >= 12 {
+                break;
+            }
+        }
+
+        Task::batch(tasks)
+    }
+
+    fn render_editor_preview(&self) -> Task<Message> {
+        let Some(photo) = &self.state.active_photo else {
+            return Task::none();
+        };
+        let src_rgba = photo.rgba8.clone();
+        let src_dims = photo.dimensions;
+        let adj = *self.state.edit_history.current();
+
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let (dims, out) = apply_adjustments(&src_rgba, src_dims, &adj);
+                    (dims.width, dims.height, out)
+                })
+                .await
+                .unwrap_or((src_dims.width, src_dims.height, Vec::new()))
+            },
+            |(w, h, rgba)| Message::EditorRendered(w, h, rgba),
+        )
+    }
+
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::DatabaseReady(Ok((db, photos, albums, settings_json))) => {
+                self.state.db = Some(db);
+                if self.state.library_items.is_empty() && !photos.is_empty() {
+                    self.state.library_items = photos;
+                }
+                self.state.albums = albums;
+                if let Some(json) = settings_json {
+                    if let Ok(parsed) = serde_json::from_str::<UserSettings>(&json) {
+                        self.state.settings = parsed;
+                    }
+                }
+                return self.schedule_visible_thumbnails();
+            }
+            Message::DatabaseReady(Err(err)) => {
+                tracing::error!(%err, "Failed to initialize SQLite database");
+            }
+            Message::RecentLoaded(items) => {
+                self.state.recent_items = items;
+                return self.schedule_visible_thumbnails();
+            }
+            Message::AlbumsLoaded(albums) => {
+                self.state.albums = albums;
+            }
+            Message::NewAlbumNameChanged(name) => {
+                self.state.new_album_name = name;
+            }
+            Message::CreateAlbum => {
+                let name = self.state.new_album_name.trim().to_string();
+                if !name.is_empty() {
+                    self.state.new_album_name.clear();
+                    if let Some(db) = self.state.db.clone() {
+                        let now = Utc::now().timestamp();
+                        return Task::perform(
+                            async move {
+                                let _ = db.create_album(&name, now).await;
+                                db.list_albums().await.unwrap_or_default()
+                            },
+                            Message::AlbumsLoaded,
+                        );
+                    }
+                }
+            }
+            Message::AddSelectedToAlbum(album_id) => {
+                if let Some(db) = self.state.db.clone() {
+                    let paths: Vec<PathBuf> =
+                        self.state.selection.selected.iter().cloned().collect();
+                    return Task::perform(
+                        async move {
+                            for p in paths {
+                                let _ = db.add_photo_to_album(album_id, &p).await;
+                            }
+                            db.list_albums().await.unwrap_or_default()
+                        },
+                        Message::AlbumsLoaded,
+                    );
+                }
+            }
+            Message::ScanDuplicates => {
+                let items = self.state.library_items.clone();
+                return Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || find_duplicate_groups(&items))
+                            .await
+                            .unwrap_or_default()
+                    },
+                    Message::DuplicatesFound,
+                );
+            }
+            Message::DuplicatesFound(groups) => {
+                self.state.duplicate_groups = groups;
+            }
+            Message::Navigate(section) => {
+                self.state.in_viewer = false;
+                self.state.active_section = section;
+                if section == NavSection::RecentlyViewed {
+                    if let Some(db) = self.state.db.clone() {
+                        return Task::perform(
+                            async move { db.list_recently_viewed(100).await.unwrap_or_default() },
+                            Message::RecentLoaded,
+                        );
+                    }
+                }
+                return self.schedule_visible_thumbnails();
+            }
+            Message::SearchChanged(q) => {
+                self.state.search_query = q;
+                return self.schedule_visible_thumbnails();
+            }
+            Message::SortChanged(sort_by) => {
+                self.state.sort_by = sort_by;
+                return self.schedule_visible_thumbnails();
+            }
+            Message::ToggleSortOrder => {
+                self.state.sort_order = match self.state.sort_order {
+                    SortOrder::Descending => SortOrder::Ascending,
+                    SortOrder::Ascending => SortOrder::Descending,
+                };
+                return self.schedule_visible_thumbnails();
+            }
+            Message::SetThemeMode(mode) => {
+                self.state.settings.theme_mode = mode;
+                return self.persist_settings();
+            }
+            Message::SetAccentColor(accent) => {
+                self.state.settings.accent_color = accent;
+                return self.persist_settings();
+            }
+            Message::SetThumbnailSize(px) => {
+                self.state.settings.thumbnail_size_px = px.clamp(96, 360);
+                return self.persist_settings();
+            }
+            Message::SetCacheMaxMb(mb) => {
+                self.state.settings.cache_max_mb = mb.clamp(128, 8192);
+                return self.persist_settings();
+            }
+            Message::SetSlideshowInterval(secs) => {
+                self.state.settings.slideshow_interval_secs = secs.clamp(1, 30);
+                return self.persist_settings();
+            }
+            Message::SetViewerBackground(bg) => {
+                self.state.settings.viewer_background = bg;
+                return self.persist_settings();
+            }
+            Message::ResetSettings => {
+                self.state.settings = UserSettings::default();
+                return self.persist_settings();
+            }
+            Message::ClearDiskCache => {
+                let _ = self.state.disk_cache.clear();
+                self.state.thumbnails.clear();
+                self.state.pending_thumbnails.clear();
+                self.state.disk_cache_bytes = self.state.disk_cache.total_bytes();
+            }
+
+            // Gallery & Scanning
+            Message::OpenFolderDialog => {
+                return Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .set_title("Select Photo Folder — Tiya Photos")
+                            .pick_folder()
+                            .await
+                            .map(|f| f.path().to_path_buf())
+                    },
+                    Message::FolderPicked,
+                );
+            }
+            Message::FolderPicked(Some(folder)) => {
+                self.state.active_folder = Some(folder.clone());
+                self.state.active_section = NavSection::Photos;
+                self.state.is_scanning = true;
+                self.state.in_viewer = false;
+                self.state.watcher = start_folder_watcher(&folder, || {
+                    tracing::debug!("Detected filesystem change in watched photo folder");
+                });
+                return Task::perform(scan_folder_async(folder), Message::FolderScanned);
+            }
+            Message::FolderPicked(None) => {}
+            Message::FolderScanned(items) => {
+                self.state.is_scanning = false;
+                self.state.library_items = items.clone();
+                self.state.selection.clear();
+                self.state.gallery_scroll_y = 0.0;
+
+                let db_task = if let Some(db) = self.state.db.clone() {
+                    let folder = self.state.active_folder.clone();
+                    let now = Utc::now().timestamp();
+                    Task::perform(
+                        async move {
+                            if let Some(f) = folder {
+                                let _ = db.upsert_folder(&f, now).await;
+                            }
+                            let _ = db.upsert_photos_batch(&items).await;
+                        },
+                        |_| Message::AnimationTick,
+                    )
+                } else {
+                    Task::none()
+                };
+
+                return Task::batch([db_task, self.schedule_visible_thumbnails()]);
+            }
+            Message::GalleryScrolled(y) => {
+                self.state.gallery_scroll_y = y;
+                return self.schedule_visible_thumbnails();
+            }
+            Message::ThumbnailLoaded(Some(loaded)) => {
+                self.state.pending_thumbnails.remove(&loaded.path);
+                let handle = iced_image::Handle::from_rgba(
+                    loaded.thumb.dimensions.width,
+                    loaded.thumb.dimensions.height,
+                    loaded.thumb.rgba8,
+                );
+                self.state.thumbnails.insert(loaded.path, handle);
+                self.state.disk_cache_bytes = self.state.disk_cache.total_bytes();
+            }
+            Message::ThumbnailLoaded(None) => {}
+            Message::GallerySelectItem(idx, path) => {
+                self.state.selection.select_single(idx, path);
+            }
+            Message::GalleryToggleSelect(idx, path) => {
+                self.state.selection.toggle(idx, path);
+            }
+            Message::GalleryOpenViewer(path) => {
+                return self.open_path(path);
+            }
+            Message::ToggleFavoriteSelected => {
+                let mut updates = Vec::new();
+                for item in &mut self.state.library_items {
+                    if self.state.selection.selected.contains(&item.path) {
+                        item.is_favorite = !item.is_favorite;
+                        updates.push((item.path.clone(), item.is_favorite));
+                    }
+                }
+                if let Some(db) = self.state.db.clone() {
+                    return Task::perform(
+                        async move {
+                            for (p, fav) in updates {
+                                let _ = db.set_favorite(&p, fav).await;
+                            }
+                        },
+                        |_| Message::AnimationTick,
+                    );
+                }
+            }
+            Message::MoveSelectedToTrash => {
+                let mut trashed_paths = Vec::new();
+                for item in &mut self.state.library_items {
+                    if self.state.selection.selected.contains(&item.path) {
+                        item.is_trashed = true;
+                        trashed_paths.push(item.path.clone());
+                    }
+                }
+                self.state.selection.clear();
+                if let Some(db) = self.state.db.clone() {
+                    return Task::perform(
+                        async move {
+                            for p in trashed_paths {
+                                let _ = db.set_trashed(&p, true).await;
+                            }
+                        },
+                        |_| Message::AnimationTick,
+                    );
+                }
+            }
+            Message::ClearSelection => {
+                self.state.selection.clear();
+            }
+
+            // Viewer & File Opening
+            Message::OpenFileDialog => {
+                return Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .set_title("Open Photo — Tiya Photos")
+                            .pick_file()
+                            .await
+                            .map(|f| f.path().to_path_buf())
+                    },
+                    Message::OpenPhotoPath,
+                );
+            }
+            Message::OpenPhotoPath(Some(path)) => {
+                return self.open_path(path);
+            }
+            Message::OpenPhotoPath(None) => {}
+            Message::PhotoDecoded(Ok(loaded)) => {
+                if self.state.viewer_session.current_path() == Some(loaded.path.as_path()) {
+                    let fit = ViewportTransform::fit_zoom(loaded.dimensions, (1100.0, 700.0));
+                    self.state.viewer_session.transform.zoom = fit;
+                    self.state.viewer_session.transform.pan_x = 0.0;
+                    self.state.viewer_session.transform.pan_y = 0.0;
+                    self.state.active_image_handle = Some(iced_image::Handle::from_rgba(
+                        loaded.dimensions.width,
+                        loaded.dimensions.height,
+                        loaded.rgba8.clone(),
+                    ));
+                    self.state.active_photo = Some(loaded);
+                    self.state.viewer_error = None;
+                }
+            }
+            Message::PhotoDecoded(Err(err)) => {
+                if !err.contains("cancelled") {
+                    self.state.viewer_error = Some(err);
+                }
+            }
+            Message::ExitViewer => {
+                self.state.in_viewer = false;
+                self.state.viewer_session.slideshow_active = false;
+            }
+            Message::ViewerNext | Message::SlideshowTick => {
+                if self.state.in_viewer {
+                    self.state.viewer_session.next();
+                    return self.load_current_viewer_photo();
+                }
+            }
+            Message::ViewerPrev => {
+                if self.state.in_viewer {
+                    self.state.viewer_session.prev();
+                    return self.load_current_viewer_photo();
+                }
+            }
+            Message::ViewerFirst => {
+                if self.state.in_viewer {
+                    self.state.viewer_session.select(0);
+                    return self.load_current_viewer_photo();
+                }
+            }
+            Message::ViewerLast => {
+                if self.state.in_viewer && !self.state.viewer_session.items.is_empty() {
+                    let last = self.state.viewer_session.items.len() - 1;
+                    self.state.viewer_session.select(last);
+                    return self.load_current_viewer_photo();
+                }
+            }
+            Message::ViewerSelectIndex(idx) => {
+                self.state.viewer_session.select(idx);
+                return self.load_current_viewer_photo();
+            }
+            Message::ViewerZoomAt {
+                factor,
+                cursor_x,
+                cursor_y,
+            } => {
+                self.state
+                    .viewer_session
+                    .transform
+                    .zoom_around_cursor(factor, cursor_x, cursor_y);
+            }
+            Message::ViewerZoomStep(factor) => {
+                self.state
+                    .viewer_session
+                    .transform
+                    .zoom_around_cursor(factor, 0.0, 0.0);
+            }
+            Message::ViewerPan { dx, dy } => {
+                self.state.viewer_session.transform.pan_by(dx, dy);
+            }
+            Message::ViewerFit => {
+                if let Some(photo) = &self.state.active_photo {
+                    self.state
+                        .viewer_session
+                        .transform
+                        .fit_to_window(photo.dimensions, (1100.0, 700.0));
+                }
+            }
+            Message::ViewerActualSize => {
+                self.state.viewer_session.transform.actual_size();
+            }
+            Message::ViewerRotateLeft => self.state.viewer_session.transform.rotate_left(),
+            Message::ViewerRotateRight => self.state.viewer_session.transform.rotate_right(),
+            Message::ViewerFlipHorizontal => {
+                self.state
+                    .viewer_session
+                    .transform
+                    .toggle_flip_horizontal();
+            }
+            Message::ViewerFlipVertical => {
+                self.state.viewer_session.transform.toggle_flip_vertical();
+            }
+            Message::ViewerToggleSlideshow => {
+                self.state.viewer_session.slideshow_active =
+                    !self.state.viewer_session.slideshow_active;
+            }
+            Message::ViewerToggleFilmstrip => {
+                self.state.viewer_session.show_filmstrip =
+                    !self.state.viewer_session.show_filmstrip;
+            }
+            Message::ViewerToggleInfo => {
+                self.state.show_info_panel = !self.state.show_info_panel;
+            }
+            Message::ViewerToggleFullscreen => {
+                self.state.viewer_session.is_fullscreen =
+                    !self.state.viewer_session.is_fullscreen;
+                let mode = if self.state.viewer_session.is_fullscreen {
+                    window::Mode::Fullscreen
+                } else {
+                    window::Mode::Windowed
+                };
+                return window::oldest().and_then(move |id| window::set_mode(id, mode));
+            }
+            Message::AnimationTick => {
+                if self.state.in_viewer {
+                    if let Some(photo) = &self.state.active_photo {
+                        if photo.frames.len() > 1 {
+                            self.state.active_anim_frame =
+                                (self.state.active_anim_frame + 1) % photo.frames.len();
+                            let frame = &photo.frames[self.state.active_anim_frame];
+                            self.state.active_image_handle = Some(iced_image::Handle::from_rgba(
+                                frame.dimensions.width,
+                                frame.dimensions.height,
+                                frame.rgba8.clone(),
+                            ));
+                        }
+                    }
+                }
+            }
+            // Editor
+            Message::EnterEditor => {
+                if self.state.active_photo.is_some() {
+                    self.state.in_editor = true;
+                    self.state.edit_history = EditHistory::default();
+                    self.state.edited_image_handle = self.state.active_image_handle.clone();
+                    self.state.editor_show_before = false;
+                    self.state.editor_status = None;
+                }
+            }
+            Message::ExitEditor => {
+                self.state.in_editor = false;
+            }
+            Message::EditorUpdate(adj) => {
+                self.state.edit_history.apply(adj);
+                self.state.editor_show_before = false;
+                return self.render_editor_preview();
+            }
+            Message::EditorUndo => {
+                if self.state.edit_history.undo() {
+                    return self.render_editor_preview();
+                }
+            }
+            Message::EditorRedo => {
+                if self.state.edit_history.redo() {
+                    return self.render_editor_preview();
+                }
+            }
+            Message::EditorReset => {
+                self.state.edit_history.reset();
+                return self.render_editor_preview();
+            }
+            Message::EditorToggleBeforeAfter => {
+                self.state.editor_show_before = !self.state.editor_show_before;
+            }
+            Message::EditorRendered(w, h, rgba) => {
+                if !rgba.is_empty() {
+                    self.state.edited_image_handle =
+                        Some(iced_image::Handle::from_rgba(w, h, rgba));
+                }
+            }
+            Message::EditorSaveCopyDialog => {
+                return Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .set_title("Export Copy — Tiya Photos")
+                            .add_filter("JPEG", &["jpg", "jpeg"])
+                            .add_filter("PNG", &["png"])
+                            .add_filter("WebP", &["webp"])
+                            .add_filter("TIFF", &["tiff"])
+                            .add_filter("BMP", &["bmp"])
+                            .set_file_name("edited_copy.jpg")
+                            .save_file()
+                            .await
+                            .map(|f| f.path().to_path_buf())
+                    },
+                    Message::EditorExportPath,
+                );
+            }
+            Message::EditorExportPath(Some(out_path)) => {
+                if let Some(photo) = &self.state.active_photo {
+                    let src_rgba = photo.rgba8.clone();
+                    let src_dims = photo.dimensions;
+                    let adj = *self.state.edit_history.current();
+                    return Task::perform(
+                        async move {
+                            tokio::task::spawn_blocking(move || {
+                                let (dims, out) = apply_adjustments(&src_rgba, src_dims, &adj);
+                                export_rgba_to_path(&out, dims, &out_path)
+                                    .map(|_| format!("Exported to {}", out_path.display()))
+                                    .map_err(|e| e.to_string())
+                            })
+                            .await
+                            .map_err(|e| e.to_string())?
+                        },
+                        Message::EditorExportFinished,
+                    );
+                }
+            }
+            Message::EditorExportPath(None) => {}
+            Message::EditorExportFinished(Ok(msg)) => {
+                self.state.editor_status = Some(msg);
+            }
+            Message::EditorExportFinished(Err(err)) => {
+                self.state.editor_status = Some(format!("Export failed: {err}"));
+            }
+            // Windows Integration & Drag-and-Drop
+            Message::FileDropped(path) => {
+                if path.is_dir() {
+                    return self.update(Message::FolderPicked(Some(path)));
+                } else if path.is_file() {
+                    self.state.in_editor = false;
+                    return self.open_path(path);
+                }
+            }
+            Message::RegisterWindowsAssociations => {
+                if let Ok(exe) = std::env::current_exe() {
+                    match tiya_windows::register_file_associations(&exe) {
+                        Ok(()) => {
+                            self.state.windows_status = Some(
+                                "Registered Open With, Default Apps, and Explorer context menu."
+                                    .into(),
+                            );
+                        }
+                        Err(e) => {
+                            self.state.windows_status = Some(format!("Registration error: {e}"));
+                        }
+                    }
+                }
+            }
+            Message::UnregisterWindowsAssociations => {
+                match tiya_windows::unregister_file_associations() {
+                    Ok(()) => {
+                        self.state.windows_status =
+                            Some("Removed Tiya Photos Windows associations.".into());
+                    }
+                    Err(e) => {
+                        self.state.windows_status = Some(format!("Unregister error: {e}"));
+                    }
+                }
+            }
+        }
+        Task::none()
+    }
+
+    pub fn subscription(&self) -> Subscription<Message> {
+        let mut subs = vec![window::events().filter_map(|(_id, event)| match event {
+            window::Event::FileDropped(path) => Some(Message::FileDropped(path)),
+            _ => None,
+        })];
+
+        if self.state.in_viewer {
+            subs.push(keyboard::listen().filter_map(|event| match event {
+                keyboard::Event::KeyPressed { key, modifiers, .. } => {
+                    crate::shortcuts::handle_key_pressed(key, modifiers)
+                }
+                _ => None,
+            }));
+
+            if self.state.viewer_session.slideshow_active {
+                let secs = self.state.settings.slideshow_interval_secs.max(1);
+                subs.push(iced::time::every(Duration::from_secs(secs)).map(|_| Message::SlideshowTick));
+            }
+
+            if let Some(photo) = &self.state.active_photo {
+                if photo.frames.len() > 1 {
+                    let delay_ms = photo.frames[self.state.active_anim_frame]
+                        .delay_ms
+                        .max(16) as u64;
+                    subs.push(
+                        iced::time::every(Duration::from_millis(delay_ms))
+                            .map(|_| Message::AnimationTick),
+                    );
+                }
+            }
+        }
+
+        Subscription::batch(subs)
+    }
+
+    pub fn view(&self) -> Element<'_, Message> {
+        crate::views::render_shell(&self.state)
+    }
+
+    pub fn theme(&self) -> Theme {
+        crate::theme::build_iced_theme(
+            self.state.settings.theme_mode,
+            self.state.settings.accent_color,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::{AccentColor, ThemeMode};
+    use tiya_core::ImageFormat;
+    use tiya_gallery::GalleryItem;
+
+    #[test]
+    fn navigation_and_settings_update_cleanly() {
+        let (mut app, _) = TiyaPhotosApp::boot(LaunchArgs::default());
+        assert_eq!(app.state.active_section, NavSection::Home);
+
+        let _ = app.update(Message::Navigate(NavSection::Settings));
+        assert_eq!(app.state.active_section, NavSection::Settings);
+
+        let _ = app.update(Message::SetThemeMode(ThemeMode::Light));
+        let _ = app.update(Message::SetAccentColor(AccentColor::Violet));
+        let _ = app.update(Message::SetThumbnailSize(500));
+        assert_eq!(app.state.settings.theme_mode, ThemeMode::Light);
+        assert_eq!(app.state.settings.accent_color, AccentColor::Violet);
+        assert_eq!(app.state.settings.thumbnail_size_px, 360);
+    }
+
+    #[test]
+    fn gallery_selection_favorite_and_trash_work() {
+        let (mut app, _) = TiyaPhotosApp::boot(LaunchArgs::default());
+        let p1 = PathBuf::from("a.jpg");
+        let items = vec![GalleryItem {
+            path: p1.clone(),
+            file_name: "a.jpg".into(),
+            format: ImageFormat::Jpeg,
+            file_size: 2048,
+            dimensions: None,
+            modified_unix_secs: 100,
+            is_favorite: false,
+            is_trashed: false,
+        }];
+        let _ = app.update(Message::FolderScanned(items));
+        let _ = app.update(Message::GallerySelectItem(0, p1.clone()));
+        let _ = app.update(Message::ToggleFavoriteSelected);
+        assert!(app.state.library_items[0].is_favorite);
+
+        let _ = app.update(Message::MoveSelectedToTrash);
+        assert!(app.state.library_items[0].is_trashed);
+        assert!(app.state.selection.selected.is_empty());
+    }
+}

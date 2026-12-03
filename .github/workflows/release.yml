@@ -1,0 +1,56 @@
+name: Release Windows
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-x64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      - name: Build TiyaPhotos.exe (x64 release)
+        run: cargo build --release --target x86_64-pc-windows-msvc --bin TiyaPhotos
+      - name: Stage binary
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path target/release | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/TiyaPhotos.exe target/release/TiyaPhotos.exe -Force
+      - name: Build Inno Setup Installer
+        shell: pwsh
+        run: |
+          iscc installer/TiyaPhotos.iss
+      - name: Upload Release Assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            target/release/TiyaPhotos.exe
+            dist/TiyaPhotos-Setup-x64.exe
+
+  build-arm64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      - name: Build TiyaPhotos.exe (ARM64 release)
+        run: cargo build --release --target aarch64-pc-windows-msvc --bin TiyaPhotos
+      - name: Stage ARM64 binary
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/aarch64-pc-windows-msvc/release/TiyaPhotos.exe dist/TiyaPhotos-arm64.exe -Force
+      - name: Upload ARM64 Asset
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/TiyaPhotos-arm64.exe

@@ -1,0 +1,16 @@
+[package]
+name = "tiya-image"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+tiya-core.workspace = true
+image.workspace = true
+resvg.workspace = true
+tiny-skia.workspace = true
+psd.workspace = true
+image_dds.workspace = true
+rawler.workspace = true
+tracing.workspace = true

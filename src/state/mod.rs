@@ -1,0 +1,142 @@
+use crate::services::{default_disk_cache_dir, LoadedPhoto};
+use crate::settings::UserSettings;
+use iced::widget::image as iced_image;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+use tiya_cache::{DiskThumbnailCache, MemoryImageCache};
+use tiya_core::CancellationToken;
+use tiya_database::{AlbumRecord, Database};
+use tiya_editor::EditHistory;
+use tiya_gallery::{GalleryItem, SelectionState, SortBy, SortOrder};
+use tiya_viewer::ViewerSession;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum NavSection {
+    #[default]
+    Home,
+    Photos,
+    Folders,
+    Albums,
+    Favorites,
+    RecentlyViewed,
+    Trash,
+    Settings,
+}
+
+impl NavSection {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Home => "Home",
+            Self::Photos => "Photos",
+            Self::Folders => "Folders",
+            Self::Albums => "Albums",
+            Self::Favorites => "Favorites",
+            Self::RecentlyViewed => "Recently Viewed",
+            Self::Trash => "Trash",
+            Self::Settings => "Settings",
+        }
+    }
+
+    pub fn subtitle(self) -> &'static str {
+        match self {
+            Self::Home => "Your photos. Your memories. Your world.",
+            Self::Photos => "All indexed photographs across your library",
+            Self::Folders => "Browse monitored folders on your PC",
+            Self::Albums => "Curated collections and smart albums",
+            Self::Favorites => "Your starred photographs",
+            Self::RecentlyViewed => "Quickly jump back to recent photos",
+            Self::Trash => "Items moved to Trash from Tiya Photos",
+            Self::Settings => "Appearance, cache, viewer, and shortcuts",
+        }
+    }
+}
+
+pub struct AppState {
+    pub active_section: NavSection,
+    pub launch_path: Option<PathBuf>,
+    pub search_query: String,
+    pub sort_by: SortBy,
+    pub sort_order: SortOrder,
+    pub settings: UserSettings,
+    // Database & Library state
+    pub db: Option<Database>,
+    pub library_items: Vec<GalleryItem>,
+    pub recent_items: Vec<GalleryItem>,
+    pub albums: Vec<AlbumRecord>,
+    pub new_album_name: String,
+    pub duplicate_groups: Vec<Vec<PathBuf>>,
+    pub active_folder: Option<PathBuf>,
+    pub watcher: Option<notify::RecommendedWatcher>,
+    pub is_scanning: bool,
+    pub selection: SelectionState,
+    pub thumbnails: HashMap<PathBuf, iced_image::Handle>,
+    pub pending_thumbnails: HashSet<PathBuf>,
+    pub gallery_scroll_y: f32,
+    pub disk_cache: Arc<DiskThumbnailCache>,
+    pub disk_cache_bytes: u64,
+    // Editor state
+    pub in_editor: bool,
+    pub edit_history: EditHistory,
+    pub edited_image_handle: Option<iced_image::Handle>,
+    pub editor_show_before: bool,
+    pub editor_status: Option<String>,
+    pub windows_status: Option<String>,
+    // Viewer state
+    pub in_viewer: bool,
+    pub viewer_session: ViewerSession,
+    pub active_photo: Option<LoadedPhoto>,
+    pub active_image_handle: Option<iced_image::Handle>,
+    pub active_anim_frame: usize,
+    pub show_info_panel: bool,
+    pub viewer_error: Option<String>,
+    pub decode_cancel: Option<CancellationToken>,
+    pub memory_cache: Arc<MemoryImageCache>,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        let settings = UserSettings::default();
+        let cache_bytes = (settings.cache_max_mb as usize).saturating_mul(1024 * 1024);
+        let disk_cache = Arc::new(DiskThumbnailCache::new(default_disk_cache_dir()));
+        let disk_cache_bytes = disk_cache.total_bytes();
+        Self {
+            active_section: NavSection::default(),
+            launch_path: None,
+            search_query: String::new(),
+            sort_by: SortBy::default(),
+            sort_order: SortOrder::default(),
+            settings,
+            db: None,
+            library_items: Vec::new(),
+            recent_items: Vec::new(),
+            albums: Vec::new(),
+            new_album_name: String::new(),
+            duplicate_groups: Vec::new(),
+            active_folder: None,
+            watcher: None,
+            is_scanning: false,
+            selection: SelectionState::default(),
+            thumbnails: HashMap::new(),
+            pending_thumbnails: HashSet::new(),
+            gallery_scroll_y: 0.0,
+            disk_cache,
+            disk_cache_bytes,
+            in_editor: false,
+            edit_history: EditHistory::default(),
+            edited_image_handle: None,
+            editor_show_before: false,
+            editor_status: None,
+            windows_status: None,
+            in_viewer: false,
+            viewer_session: ViewerSession::default(),
+            active_photo: None,
+            active_image_handle: None,
+            active_anim_frame: 0,
+            show_info_panel: false,
+            viewer_error: None,
+            decode_cancel: None,
+            memory_cache: Arc::new(MemoryImageCache::new(cache_bytes, 256)),
+        }
+    }
+}

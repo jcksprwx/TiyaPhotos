@@ -1,0 +1,11 @@
+[package]
+name = "tiya-metadata"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+tiya-core.workspace = true
+kamadak-exif.workspace = true
+serde.workspace = true

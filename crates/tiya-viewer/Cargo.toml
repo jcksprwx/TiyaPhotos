@@ -1,0 +1,12 @@
+[package]
+name = "tiya-viewer"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+tiya-core.workspace = true
+tiya-image.workspace = true
+tiya-cache.workspace = true
+serde.workspace = true

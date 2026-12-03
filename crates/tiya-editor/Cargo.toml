@@ -1,0 +1,13 @@
+[package]
+name = "tiya-editor"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+tiya-core.workspace = true
+tiya-image.workspace = true
+image.workspace = true
+rayon.workspace = true
+serde.workspace = true

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="tiyaGrad" x1="12" y1="12" x2="116" y2="116" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#8B5CF6"/>
+    </linearGradient>
+    <linearGradient id="tiyaAperture" x1="32" y1="32" x2="96" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0E7FF"/>
+      <stop offset="100%" stop-color="#C4B5FD"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#tiyaGrad)"/>
+  <rect x="14" y="14" width="100" height="100" rx="22" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="2"/>
+  <circle cx="64" cy="64" r="30" stroke="url(#tiyaAperture)" stroke-width="6"/>
+  <path d="M46 78L60 56L72 70L80 60L90 78H46Z" fill="#FFFFFF" fill-opacity="0.92"/>
+  <circle cx="77" cy="48" r="5" fill="#FDE68A"/>
+</svg>

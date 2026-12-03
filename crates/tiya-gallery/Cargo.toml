@@ -1,0 +1,12 @@
+[package]
+name = "tiya-gallery"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+tiya-core.workspace = true
+rayon.workspace = true
+serde.workspace = true
+blake3.workspace = true
