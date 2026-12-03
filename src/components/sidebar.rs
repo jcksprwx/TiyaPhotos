@@ -15,7 +15,7 @@ pub fn render_sidebar(state: &AppState, tokens: TiyaTokens) -> Element<'_, Messa
             .content_fit(ContentFit::Contain),
         column![
             text("Tiya Photos").size(16),
-            text("Tiya Software")
+            text("by Rituraj")
                 .size(11)
                 .color(tokens.text_secondary),
         ]

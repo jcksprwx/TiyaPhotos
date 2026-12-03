@@ -1,4 +1,6 @@
-//! Background async services (image decoding, preloading, folder scanning, thumbnailing).
+//! Background async services (image decoding, preloading, folder scanning, thumbnailing, auto-update).
+
+pub mod updater;
 
 use directories::ProjectDirs;
 use std::path::{Path, PathBuf};

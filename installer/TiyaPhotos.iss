@@ -3,8 +3,8 @@
 
 #define MyAppName "Tiya Photos"
 #define MyAppVersion "0.1.0"
-#define MyAppPublisher "Tiya Software"
-#define MyAppURL "https://github.com/tiyasoftware/tiya-photos"
+#define MyAppPublisher "Rituraj"
+#define MyAppURL "https://github.com/jcksprwx/TiyaPhotos"
 #define MyAppExeName "TiyaPhotos.exe"
 
 [Setup]
@@ -12,8 +12,11 @@ AppId={{8D6B2A1E-9C4F-4E3B-A7D1-TIYAPHOTOS01}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
+AppCopyright=Copyright (C) Rituraj
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
+CloseApplications=yes
+RestartApplications=yes
 DefaultDirName={autopf}\{#MyAppPublisher}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 AllowNoIcons=yes

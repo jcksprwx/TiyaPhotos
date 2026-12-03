@@ -1,4 +1,5 @@
 use crate::messages::Message;
+use crate::services::updater::{check_for_updates, download_and_launch_update, CURRENT_VERSION};
 use crate::services::{
     decode_photo_async, default_database_path, discover_folder_images, load_thumbnail_async,
     preload_paths_async, scan_folder_async, start_folder_watcher,
@@ -48,6 +49,7 @@ impl TiyaPhotosApp {
         let backdrop_task = window::oldest().and_then(|id| {
             window::raw_id::<Message>(id).map(Message::ApplyBackdrop)
         });
+        let update_task = Task::perform(check_for_updates(), Message::UpdateCheckFinished);
 
         let open_task = if let Some(path) = launch_args.initial_path {
             Task::batch([
@@ -58,7 +60,7 @@ impl TiyaPhotosApp {
             Task::none()
         };
 
-        (app, Task::batch([db_task, backdrop_task, open_task]))
+        (app, Task::batch([db_task, backdrop_task, update_task, open_task]))
     }
 
     fn persist_settings(&self) -> Task<Message> {
@@ -791,6 +793,49 @@ impl TiyaPhotosApp {
                 } else {
                     self.state.viewer_open_progress = 1.0;
                 }
+            }
+            Message::CheckForUpdates => {
+                self.state.is_checking_update = true;
+                self.state.update_status = Some("Checking GitHub for updates...".into());
+                return Task::perform(check_for_updates(), Message::UpdateCheckFinished);
+            }
+            Message::UpdateCheckFinished(Ok(Some(info))) => {
+                self.state.is_checking_update = false;
+                self.state.update_status = Some(format!(
+                    "Update {} available! Click Update & Restart to install.",
+                    info.latest_version
+                ));
+                self.state.available_update = Some(info);
+            }
+            Message::UpdateCheckFinished(Ok(None)) => {
+                self.state.is_checking_update = false;
+                self.state.available_update = None;
+                self.state.update_status =
+                    Some(format!("You are on the latest version (v{CURRENT_VERSION})."));
+            }
+            Message::UpdateCheckFinished(Err(err)) => {
+                self.state.is_checking_update = false;
+                self.state.update_status = Some(format!("Update check failed: {err}"));
+            }
+            Message::DownloadAndInstallUpdate => {
+                if let Some(info) = self.state.available_update.clone() {
+                    self.state.is_downloading_update = true;
+                    self.state.update_status = Some(format!(
+                        "Downloading {} and restarting...",
+                        info.asset_name
+                    ));
+                    return Task::perform(
+                        download_and_launch_update(info),
+                        Message::UpdateDownloadFinished,
+                    );
+                }
+            }
+            Message::UpdateDownloadFinished(Ok(_path)) => {
+                return window::oldest().and_then(window::close);
+            }
+            Message::UpdateDownloadFinished(Err(err)) => {
+                self.state.is_downloading_update = false;
+                self.state.update_status = Some(format!("Auto-update failed: {err}"));
             }
         }
         Task::none()

@@ -5,12 +5,12 @@ fn main() {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/icons/tiya-icon.ico");
         res.set("ProductName", "Tiya Photos");
-        res.set("CompanyName", "Tiya Software");
+        res.set("CompanyName", "Rituraj (Tiya Software)");
         res.set(
             "FileDescription",
-            "Tiya Photos — Your photos. Your memories. Your world.",
+            "Tiya Photos by Rituraj — Your photos. Your memories. Your world.",
         );
-        res.set("LegalCopyright", "Copyright (C) Tiya Software");
+        res.set("LegalCopyright", "Copyright (C) Rituraj — Tiya Software");
         if let Err(err) = res.compile() {
             println!("cargo:warning=winresource compile skipped: {err}");
         }

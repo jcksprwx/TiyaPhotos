@@ -305,8 +305,34 @@ pub fn render_viewer(state: &AppState, tokens: TiyaTokens) -> Element<'_, Messag
         bottom_hud = bottom_hud.push(render_filmstrip(state, tokens));
     }
 
+    let top_right_close = row![
+        Space::new().width(Length::Fill),
+        button(text("✕").size(14))
+            .padding([6, 12])
+            .style(|_t, status| {
+                let bg = if matches!(status, button::Status::Hovered) {
+                    Color::from_rgb8(0xE1, 0x1D, 0x48)
+                } else {
+                    Color::from_rgba8(14, 17, 26, 0.72)
+                };
+                button::Style {
+                    background: Some(Background::Color(bg)),
+                    text_color: Color::WHITE,
+                    border: Border {
+                        color: Color::from_rgba8(255, 255, 255, 0.14),
+                        width: 1.0,
+                        radius: Radius::from(10.0),
+                    },
+                    ..Default::default()
+                }
+            })
+            .on_press(Message::WindowClose),
+    ]
+    .width(Length::Fill);
+
     let hud_overlay = container(
         column![
+            top_right_close,
             Space::new().height(Length::Fill),
             bottom_hud,
         ]

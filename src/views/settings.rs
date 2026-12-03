@@ -1,4 +1,5 @@
 use crate::messages::Message;
+use crate::services::updater::CURRENT_VERSION;
 use crate::state::AppState;
 use crate::theme::{card_container_style, pill_button_style, AccentColor, ThemeMode, TiyaTokens};
 use iced::widget::{button, column, container, row, scrollable, slider, text, Space};
@@ -133,6 +134,57 @@ pub fn render_settings(state: &AppState, tokens: TiyaTokens) -> Element<'_, Mess
         .width(Length::Fill)
         .style(move |_t| card_container_style(tokens));
 
+    let mut update_row = row![
+        button(
+            text(if state.is_checking_update {
+                "Checking..."
+            } else {
+                "Check for Updates"
+            })
+            .size(12),
+        )
+        .padding([7, 14])
+        .style(move |_t, st| pill_button_style(tokens, false, st))
+        .on_press_maybe((!state.is_checking_update && !state.is_downloading_update).then_some(Message::CheckForUpdates)),
+    ]
+    .spacing(8);
+
+    if let Some(info) = &state.available_update {
+        update_row = update_row.push(
+            button(
+                text(if state.is_downloading_update {
+                    "Downloading & Restarting...".to_string()
+                } else {
+                    format!("Update & Restart ({})", info.latest_version)
+                })
+                .size(12),
+            )
+            .padding([7, 14])
+            .style(move |_t, st| pill_button_style(tokens, true, st))
+            .on_press_maybe((!state.is_downloading_update).then_some(Message::DownloadAndInstallUpdate)),
+        );
+    }
+
+    let mut update_col = column![
+        text("Software Updates & About").size(17),
+        text(format!(
+            "Tiya Photos v{CURRENT_VERSION} • Created by Rituraj • GitHub Releases Auto-Update"
+        ))
+        .size(12)
+        .color(tokens.text_secondary),
+        update_row,
+    ]
+    .spacing(10);
+
+    if let Some(status) = &state.update_status {
+        update_col = update_col.push(text(status).size(12).color(tokens.accent));
+    }
+
+    let update_card = container(update_col)
+        .padding(20)
+        .width(Length::Fill)
+        .style(move |_t| card_container_style(tokens));
+
     let reset_row = row![
         text(format!("Disk Thumbnail Cache: {cache_mb:.2} MB"))
             .size(13)
@@ -151,9 +203,15 @@ pub fn render_settings(state: &AppState, tokens: TiyaTokens) -> Element<'_, Mess
     .align_y(Alignment::Center);
 
     scrollable(
-        column![appearance_card, performance_card, windows_card, reset_row]
-            .spacing(16)
-            .padding([0, 24]),
+        column![
+            appearance_card,
+            performance_card,
+            windows_card,
+            update_card,
+            reset_row
+        ]
+        .spacing(16)
+        .padding([0, 24]),
     )
     .height(Length::Fill)
     .into()

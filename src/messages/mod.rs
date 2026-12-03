@@ -1,3 +1,4 @@
+use crate::services::updater::UpdateInfo;
 use crate::services::{LoadedPhoto, LoadedThumbnail};
 use crate::state::NavSection;
 use crate::theme::{AccentColor, ThemeMode};
@@ -96,4 +97,9 @@ pub enum Message {
     ApplyBackdrop(u64),
     WindowOpened(iced::window::Id),
     ViewerFrameTick(std::time::Instant),
+    // Auto-update
+    CheckForUpdates,
+    UpdateCheckFinished(Result<Option<UpdateInfo>, String>),
+    DownloadAndInstallUpdate,
+    UpdateDownloadFinished(Result<PathBuf, String>),
 }

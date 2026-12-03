@@ -1,3 +1,4 @@
+use crate::services::updater::UpdateInfo;
 use crate::services::{default_disk_cache_dir, LoadedPhoto};
 use crate::settings::UserSettings;
 use iced::widget::image as iced_image;
@@ -82,6 +83,11 @@ pub struct AppState {
     pub editor_show_before: bool,
     pub editor_status: Option<String>,
     pub windows_status: Option<String>,
+    // Auto-update state
+    pub available_update: Option<UpdateInfo>,
+    pub update_status: Option<String>,
+    pub is_checking_update: bool,
+    pub is_downloading_update: bool,
     // Viewer state
     pub in_viewer: bool,
     pub viewer_session: ViewerSession,
@@ -130,6 +136,10 @@ impl Default for AppState {
             editor_show_before: false,
             editor_status: None,
             windows_status: None,
+            available_update: None,
+            update_status: None,
+            is_checking_update: false,
+            is_downloading_update: false,
             in_viewer: false,
             viewer_session: ViewerSession::default(),
             active_photo: None,
