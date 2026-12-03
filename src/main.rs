@@ -13,6 +13,8 @@ mod views;
 
 use tracing_subscriber::EnvFilter;
 
+const ICON_BYTES: &[u8] = include_bytes!("../assets/logos/tiya-logo.png");
+
 fn main() -> iced::Result {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -23,6 +25,8 @@ fn main() -> iced::Result {
     let launch_args = tiya_windows::LaunchArgs::from_env();
     tracing::info!(?launch_args, "Starting Tiya Photos");
 
+    let window_icon = iced::window::icon::from_file_data(ICON_BYTES, None).ok();
+
     iced::application(
         move || app::TiyaPhotosApp::boot(launch_args.clone()),
         app::TiyaPhotosApp::update,
@@ -31,6 +35,10 @@ fn main() -> iced::Result {
     .title("Tiya Photos")
     .theme(app::TiyaPhotosApp::theme)
     .subscription(app::TiyaPhotosApp::subscription)
-    .window_size(iced::Size::new(1280.0, 820.0))
+    .window(iced::window::Settings {
+        size: iced::Size::new(1280.0, 820.0),
+        icon: window_icon,
+        ..Default::default()
+    })
     .run()
 }

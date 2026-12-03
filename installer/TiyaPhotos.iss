@@ -37,7 +37,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "..\target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\icons\tiya-icon.ico"; DestDir: "{app}\assets\icons"; Flags: ignoreversion
-Source: "..\assets\logos\tiya-logo.svg"; DestDir: "{app}\assets\logos"; Flags: ignoreversion
+Source: "..\assets\logos\tiya-logo.png"; DestDir: "{app}\assets\logos"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\assets\icons\tiya-icon.ico"

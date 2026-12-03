@@ -1,17 +1,18 @@
 use crate::messages::Message;
 use crate::state::{AppState, NavSection};
 use crate::theme::{nav_button_style, sidebar_container_style, ThemeMode, TiyaTokens};
-use iced::widget::{button, column, container, row, rule, svg, text, Space};
-use iced::{Alignment, Element, Length};
+use iced::widget::{button, column, container, image as iced_image, row, rule, text, Space};
+use iced::{Alignment, ContentFit, Element, Length};
 
-const LOGO_BYTES: &[u8] = include_bytes!("../../assets/logos/tiya-logo.svg");
+const LOGO_BYTES: &[u8] = include_bytes!("../../assets/logos/tiya-logo.png");
 
 pub fn render_sidebar(state: &AppState, tokens: TiyaTokens) -> Element<'_, Message> {
-    let logo_handle = svg::Handle::from_memory(LOGO_BYTES);
+    let logo_handle = iced_image::Handle::from_bytes(LOGO_BYTES);
     let brand_header = row![
-        svg(logo_handle)
-            .width(Length::Fixed(34.0))
-            .height(Length::Fixed(34.0)),
+        iced_image(logo_handle)
+            .width(Length::Fixed(36.0))
+            .height(Length::Fixed(36.0))
+            .content_fit(ContentFit::Contain),
         column![
             text("Tiya Photos").size(16),
             text("Tiya Software")

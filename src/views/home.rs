@@ -1,17 +1,18 @@
 use crate::messages::Message;
 use crate::state::{AppState, NavSection};
 use crate::theme::{card_container_style, pill_button_style, TiyaTokens};
-use iced::widget::{button, column, container, row, svg, text, Space};
-use iced::{Alignment, Element, Length};
+use iced::widget::{button, column, container, image as iced_image, row, text, Space};
+use iced::{Alignment, ContentFit, Element, Length};
 
-const LOGO_BYTES: &[u8] = include_bytes!("../../assets/logos/tiya-logo.svg");
+const LOGO_BYTES: &[u8] = include_bytes!("../../assets/logos/tiya-logo.png");
 
 pub fn render_home(state: &AppState, tokens: TiyaTokens) -> Element<'_, Message> {
     let hero = container(
         row![
-            svg(svg::Handle::from_memory(LOGO_BYTES))
-                .width(Length::Fixed(64.0))
-                .height(Length::Fixed(64.0)),
+            iced_image(iced_image::Handle::from_bytes(LOGO_BYTES))
+                .width(Length::Fixed(76.0))
+                .height(Length::Fixed(76.0))
+                .content_fit(ContentFit::Contain),
             column![
                 text("Welcome to Tiya Photos").size(24),
                 text("Your photos. Your memories. Your world.")
