@@ -22,7 +22,7 @@ Most modern desktop photo apps are either sluggish Electron/WebView wrappers con
 1. **Picasa-Inspired Instant Viewer:** Borderless dark frosted-blur overlay that fills your monitor work area cleanly above the Windows taskbar, opens photos with a smooth 240ms quartic ease-out animation, and gives you a floating bottom pill toolbar + live thumbnail filmstrip.
 2. **Ultra-Low Resource Consumption:** Strictly byte-budgeted LRU RAM cache (configurable 128 MB–8 GB) + persistent BLAKE3-sharded disk thumbnail cache. Never loads thousands of full-resolution images into RAM.
 3. **Handles Massive Libraries (50,000+ Photos):** Virtualized gallery grid renders and thumbnails only what is visible on screen, with zero-allocation ASCII sorting and transactional SQLite indexing.
-4. **Native Camera RAW & Pro Formats:** Built-in support for **Sony ARW**, **Canon CR2 & CR3**, **Nikon NEF**, **Fujifilm RAF**, **Adobe DNG**, **PSD**, **DDS**, **SVG**, **Animated GIF & WebP**, **TIFF**, **PNG**, **JPEG**, **BMP**, and **ICO**.
+4. **Native Camera RAW, HEIC & Pro Formats:** Built-in support for **HEIC / HEIF**, **AVIF**, **Sony ARW**, **Canon CR2 & CR3**, **Nikon NEF**, **Fujifilm RAF**, **Adobe DNG**, **PSD**, **DDS**, **SVG**, **Animated GIF & WebP**, **TIFF**, **PNG**, **JPEG**, **BMP**, and **ICO**.
 5. **100% Local & Private:** Your original photos are never copied into a database or uploaded to the cloud.
 6. **Built-In Nondestructive Editor & Auto-Updater:** Edit Exposure, Highlights, Shadows, Temperature, Tint, Sharpening, Noise Reduction, Crop, Rotate, and Flip with Undo/Redo, Before/After comparison, and safe Save Copy export — plus one-click GitHub Releases auto-update.
 
@@ -73,6 +73,7 @@ Benchmarked in `--release` mode (`opt-level = 3`, ThinLTO, `x86_64-pc-windows-ms
 - Customizable viewer backgrounds (`Dark Blur`, `Obsidian`, `Checkerboard`, `Slate`, `Light Paper`)
 
 ### Image Format Support
+- **Modern Apple & Next-Gen (Windows WIC):** HEIC / HEIF, AVIF (instant embedded preview + background full-res decode & neighbor preloading)
 - **Standard & Web:** JPEG/JPG, PNG, BMP, GIF (static & animated), TIFF, WebP (static & animated), ICO
 - **Vector & Design:** SVG (`resvg` + `tiny-skia`), Adobe PSD (`psd`), DirectDraw Surface DDS (`image_dds`)
 - **Camera RAW (`rawler`):** Sony ARW, Canon CR2 & CR3, Nikon NEF, Fujifilm RAF, Adobe DNG (fast embedded preview + full sensor RAW development)
