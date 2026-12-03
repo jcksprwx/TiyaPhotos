@@ -4,7 +4,7 @@ if (pageLoader) {
   const loaderStart = performance.now();
   const hideLoader = () => {
     const elapsed = performance.now() - loaderStart;
-    const wait = Math.max(0, 550 - elapsed);
+    const wait = Math.max(0, 1100 - elapsed);
     setTimeout(() => pageLoader.classList.add("is-hidden"), wait);
   };
   if (document.readyState === "complete") {
