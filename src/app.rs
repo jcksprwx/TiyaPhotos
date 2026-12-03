@@ -21,7 +21,7 @@ use tiya_gallery::{
     filter_and_sort, find_duplicate_groups, visible_range, GalleryFilter, SortOrder,
 };
 use tiya_viewer::{ViewerBackground, ViewerSession, ViewportTransform};
-use tiya_windows::{enable_dark_blur_backdrop, LaunchArgs};
+use tiya_windows::{capture_blurred_backdrop, fit_window_to_work_area, LaunchArgs};
 
 pub struct TiyaPhotosApp {
     state: AppState,
@@ -52,10 +52,7 @@ impl TiyaPhotosApp {
         let update_task = Task::perform(check_for_updates(), Message::UpdateCheckFinished);
 
         let open_task = if let Some(path) = launch_args.initial_path {
-            Task::batch([
-                window::oldest().and_then(|id| window::maximize(id, true)),
-                app.open_path(path),
-            ])
+            app.open_path(path)
         } else {
             Task::none()
         };
@@ -103,7 +100,12 @@ impl TiyaPhotosApp {
         };
 
         let filmstrip_thumbs = self.schedule_filmstrip_thumbnails();
-        Task::batch([self.load_current_viewer_photo(), mark_task, filmstrip_thumbs])
+        let fit_win = if self.state.viewer_backdrop_handle.is_none() {
+            window::oldest().and_then(|id| window::raw_id::<Message>(id).map(Message::ApplyBackdrop))
+        } else {
+            Task::none()
+        };
+        Task::batch([self.load_current_viewer_photo(), mark_task, filmstrip_thumbs, fit_win])
     }
 
     fn schedule_filmstrip_thumbnails(&mut self) -> Task<Message> {
@@ -778,7 +780,22 @@ impl TiyaPhotosApp {
                 return window::oldest().and_then(window::close);
             }
             Message::ApplyBackdrop(raw_hwnd) => {
-                enable_dark_blur_backdrop(raw_hwnd);
+                // Capture blurred desktop backdrop BEFORE sizing borderless window over work area
+                if self.state.in_viewer && self.state.viewer_backdrop_handle.is_none() {
+                    if let Some((x, y, w, h)) = tiya_windows::list_monitors()
+                        .into_iter()
+                        .find(|m| m.is_primary)
+                        .map(|m| (m.left, m.top, m.width, m.height))
+                    {
+                        if let Some((bw, bh, rgba)) = capture_blurred_backdrop(x, y, w, h) {
+                            self.state.viewer_backdrop_handle =
+                                Some(iced_image::Handle::from_rgba(bw, bh, rgba));
+                        }
+                    }
+                }
+                if self.state.in_viewer {
+                    fit_window_to_work_area(raw_hwnd);
+                }
             }
             Message::WindowOpened(id) => {
                 return window::raw_id::<Message>(id).map(Message::ApplyBackdrop);

@@ -8,7 +8,7 @@ pub use associations::{
     format_open_command, register_file_associations, unregister_file_associations,
     REGISTERED_EXTENSIONS,
 };
-pub use backdrop::enable_dark_blur_backdrop;
+pub use backdrop::{capture_blurred_backdrop, fit_window_to_work_area};
 pub use monitors::{is_windows_dark_mode, list_monitors, MonitorInfo};
 
 use std::path::PathBuf;

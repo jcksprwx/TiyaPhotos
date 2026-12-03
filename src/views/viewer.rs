@@ -19,6 +19,7 @@ pub struct CanvasInteraction {
 
 struct PhotoCanvas<'a> {
     handle: Option<&'a iced_image::Handle>,
+    backdrop_handle: Option<&'a iced_image::Handle>,
     dimensions: Dimensions,
     transform: ViewportTransform,
     background: ViewerBackground,
@@ -89,9 +90,19 @@ impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
     ) -> Vec<Geometry> {
         let mut frame = Frame::new(renderer, bounds.size());
 
-        // Draw viewer background (DarkBlur leaves transparency for Windows Acrylic blur!)
+        // Draw viewer background (DarkBlur draws captured frosted-glass desktop backdrop)
         match self.background {
-            ViewerBackground::DarkBlur => {}
+            ViewerBackground::DarkBlur => {
+                if let Some(bg) = self.backdrop_handle {
+                    frame.draw_image(Rectangle::new(Point::ORIGIN, bounds.size()), bg);
+                } else {
+                    frame.fill_rectangle(
+                        Point::ORIGIN,
+                        bounds.size(),
+                        Color::from_rgb8(0x08, 0x0A, 0x10),
+                    );
+                }
+            }
             ViewerBackground::Obsidian => {
                 frame.fill_rectangle(
                     Point::ORIGIN,
@@ -236,6 +247,7 @@ pub fn render_viewer(state: &AppState, tokens: TiyaTokens) -> Element<'_, Messag
             .unwrap_or(Dimensions::new(1, 1));
         Canvas::new(PhotoCanvas {
             handle: state.active_image_handle.as_ref(),
+            backdrop_handle: state.viewer_backdrop_handle.as_ref(),
             dimensions: dims,
             transform: session.transform,
             background: state.settings.viewer_background,

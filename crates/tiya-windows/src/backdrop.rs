@@ -1,92 +1,174 @@
-//! Windows 10/11 DWM dark translucent blur (Acrylic) backdrop support.
+//! Windows 10/11 borderless work-area sizing (above taskbar) and dark-blur backdrop capture.
 
-/// Enable Windows 10/11 dark Acrylic blur-behind backdrop on a raw `HWND` (`u64`).
-/// Safe no-op on unsupported OS versions or non-Windows platforms.
-pub fn enable_dark_blur_backdrop(raw_hwnd: u64) {
+/// Position and size a borderless window to fill the current monitor's work area
+/// (full screen without covering or going below the Windows taskbar).
+/// Returns `(left, top, width, height)` of the work area.
+pub fn fit_window_to_work_area(raw_hwnd: u64) -> Option<(i32, i32, i32, i32)> {
     #[cfg(windows)]
     {
         use std::ffi::c_void;
-        use windows::core::PCSTR;
+        use std::mem::size_of;
         use windows::Win32::Foundation::HWND;
-        use windows::Win32::Graphics::Dwm::{
-            DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWINDOWATTRIBUTE,
+        use windows::Win32::Graphics::Gdi::{
+            GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
         };
-        use windows::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
-        use windows::Win32::UI::Controls::MARGINS;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, HWND_TOP, SWP_FRAMECHANGED, SWP_SHOWWINDOW,
+        };
 
         if raw_hwnd == 0 {
-            return;
+            return None;
         }
         let hwnd = HWND(raw_hwnd as *mut c_void);
 
         unsafe {
-            // 1. Extend DWM frame across the entire borderless window
-            let margins = MARGINS {
-                cxLeftWidth: -1,
-                cxRightWidth: -1,
-                cyTopHeight: -1,
-                cyBottomHeight: -1,
+            let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let mut info = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..Default::default()
             };
-            let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
-
-            // 2. Dark mode attribute (DWMWA_USE_IMMERSIVE_DARK_MODE = 20)
-            let dark: i32 = 1;
-            let _ = DwmSetWindowAttribute(
-                hwnd,
-                DWMWINDOWATTRIBUTE(20),
-                &dark as *const i32 as *const c_void,
-                std::mem::size_of::<i32>() as u32,
-            );
-
-            // 3. Windows 11 Acrylic system backdrop (DWMWA_SYSTEMBACKDROP_TYPE = 38, DWMSBT_TRANSIENTWINDOW = 3)
-            let acrylic: i32 = 3;
-            let _ = DwmSetWindowAttribute(
-                hwnd,
-                DWMWINDOWATTRIBUTE(38),
-                &acrylic as *const i32 as *const c_void,
-                std::mem::size_of::<i32>() as u32,
-            );
-
-            // 4. SetWindowCompositionAttribute (ACCENT_ENABLE_ACRYLICBLURBEHIND = 4) for broad Win10/11 blur
-            #[repr(C)]
-            struct AccentPolicy {
-                accent_state: u32,
-                accent_flags: u32,
-                gradient_color: u32, // AABBGGRR
-                animation_id: u32,
-            }
-            #[repr(C)]
-            struct WindowCompositionAttribData {
-                attrib: u32,
-                pv_data: *mut c_void,
-                cb_data: usize,
-            }
-
-            if let Ok(user32) = GetModuleHandleA(PCSTR(b"user32.dll\0".as_ptr())) {
-                if let Some(proc_addr) =
-                    GetProcAddress(user32, PCSTR(b"SetWindowCompositionAttribute\0".as_ptr()))
-                {
-                    type SetWcaFn =
-                        unsafe extern "system" fn(HWND, *mut WindowCompositionAttribData) -> i32;
-                    let set_wca: SetWcaFn = std::mem::transmute(proc_addr);
-                    let mut policy = AccentPolicy {
-                        accent_state: 4,             // ACCENT_ENABLE_ACRYLICBLURBEHIND
-                        accent_flags: 2,
-                        gradient_color: 0xB810_0C08, // ~72% dark obsidian tint (AABBGGRR)
-                        animation_id: 0,
-                    };
-                    let mut data = WindowCompositionAttribData {
-                        attrib: 19, // WCA_ACCENT_POLICY
-                        pv_data: &mut policy as *mut AccentPolicy as *mut c_void,
-                        cb_data: std::mem::size_of::<AccentPolicy>(),
-                    };
-                    let _ = set_wca(hwnd, &mut data);
-                }
+            if GetMonitorInfoW(hmon, &mut info).as_bool() {
+                let r = info.rcWork;
+                let w = (r.right - r.left).max(640);
+                let h = (r.bottom - r.top).max(480);
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOP),
+                    r.left,
+                    r.top,
+                    w,
+                    h,
+                    SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+                );
+                return Some((r.left, r.top, w, h));
             }
         }
     }
     #[cfg(not(windows))]
     {
         let _ = raw_hwnd;
+    }
+    None
+}
+
+/// Capture the desktop region `(x, y, w, h)`, downsample, blur, and darken it into an RGBA8
+/// frosted-glass backdrop so `wgpu` DX12 renders a true dark-blurred transparent look.
+pub fn capture_blurred_backdrop(x: i32, y: i32, w: i32, h: i32) -> Option<(u32, u32, Vec<u8>)> {
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        use std::mem::size_of;
+        use windows::Win32::Graphics::Gdi::{
+            BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
+            GetDIBits, ReleaseDC, SelectObject, StretchBlt, BITMAPINFO, BITMAPINFOHEADER,
+            BI_RGB, DIB_RGB_COLORS, HALFTONE, SetStretchBltMode, SRCCOPY,
+        };
+
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+
+        // Downsample 4x for fast, silky Gaussian-like blur
+        let bw = (w / 4).clamp(64, 640);
+        let bh = (h / 4).clamp(48, 360);
+
+        unsafe {
+            let screen_dc = GetDC(None);
+            if screen_dc.is_invalid() {
+                return None;
+            }
+            let full_dc = CreateCompatibleDC(Some(screen_dc));
+            let small_dc = CreateCompatibleDC(Some(screen_dc));
+            let full_bmp = CreateCompatibleBitmap(screen_dc, w, h);
+            let small_bmp = CreateCompatibleBitmap(screen_dc, bw, bh);
+
+            let old_full = SelectObject(full_dc, full_bmp.into());
+            let old_small = SelectObject(small_dc, small_bmp.into());
+
+            let _ = BitBlt(full_dc, 0, 0, w, h, Some(screen_dc), x, y, SRCCOPY);
+            let _ = SetStretchBltMode(small_dc, HALFTONE);
+            let _ = StretchBlt(small_dc, 0, 0, bw, bh, Some(full_dc), 0, 0, w, h, SRCCOPY);
+
+            let mut bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: bw,
+                    biHeight: -bh, // top-down
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+
+            let mut pixels = vec![0u8; (bw * bh * 4) as usize];
+            let lines = GetDIBits(
+                small_dc,
+                small_bmp,
+                0,
+                bh as u32,
+                Some(pixels.as_mut_ptr() as *mut c_void),
+                &mut bmi,
+                DIB_RGB_COLORS,
+            );
+
+            let _ = SelectObject(full_dc, old_full);
+            let _ = SelectObject(small_dc, old_small);
+            let _ = DeleteObject(full_bmp.into());
+            let _ = DeleteObject(small_bmp.into());
+            let _ = DeleteDC(full_dc);
+            let _ = DeleteDC(small_dc);
+            let _ = ReleaseDC(None, screen_dc);
+
+            if lines == 0 {
+                return None;
+            }
+
+            // Convert BGRA -> RGBA and apply 2-pass box blur + dark frosted tint
+            for px in pixels.chunks_exact_mut(4) {
+                px.swap(0, 2);
+                px[3] = 255;
+            }
+
+            let uw = bw as usize;
+            let uh = bh as usize;
+            let mut tmp = pixels.clone();
+            for _pass in 0..2 {
+                for py in 1..(uh - 1) {
+                    for px in 1..(uw - 1) {
+                        let idx = (py * uw + px) * 4;
+                        for c in 0..3 {
+                            let sum = pixels[((py - 1) * uw + (px - 1)) * 4 + c] as u32
+                                + pixels[((py - 1) * uw + px) * 4 + c] as u32
+                                + pixels[((py - 1) * uw + (px + 1)) * 4 + c] as u32
+                                + pixels[(py * uw + (px - 1)) * 4 + c] as u32
+                                + pixels[idx + c] as u32
+                                + pixels[(py * uw + (px + 1)) * 4 + c] as u32
+                                + pixels[((py + 1) * uw + (px - 1)) * 4 + c] as u32
+                                + pixels[((py + 1) * uw + px) * 4 + c] as u32
+                                + pixels[((py + 1) * uw + (px + 1)) * 4 + c] as u32;
+                            tmp[idx + c] = (sum / 9) as u8;
+                        }
+                    }
+                }
+                std::mem::swap(&mut pixels, &mut tmp);
+            }
+
+            // Apply dark frosted acrylic tint (~32% desktop bleed + deep obsidian tint)
+            for px in pixels.chunks_exact_mut(4) {
+                px[0] = ((px[0] as f32 * 0.30) + 4.0) as u8;
+                px[1] = ((px[1] as f32 * 0.30) + 5.0) as u8;
+                px[2] = ((px[2] as f32 * 0.32) + 9.0) as u8;
+                px[3] = 255;
+            }
+
+            return Some((bw as u32, bh as u32, pixels));
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (x, y, w, h);
+        None
     }
 }
