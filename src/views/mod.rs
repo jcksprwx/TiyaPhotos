@@ -15,10 +15,6 @@ use iced::{Alignment, Background, Border, Color, Element, Length};
 pub fn render_shell(state: &AppState) -> Element<'_, Message> {
     let tokens = TiyaTokens::from_mode(state.settings.theme_mode, state.settings.accent_color);
 
-    if state.in_viewer {
-        return viewer::render_viewer(state, tokens);
-    }
-
     let titlebar = render_custom_titlebar(tokens);
 
     if state.in_editor {
@@ -26,6 +22,10 @@ pub fn render_shell(state: &AppState) -> Element<'_, Message> {
             .width(Length::Fill)
             .height(Length::Fill)
             .into();
+    }
+
+    if state.in_viewer {
+        return viewer::render_viewer(state, tokens);
     }
 
     let nav = sidebar::render_sidebar(state, tokens);
