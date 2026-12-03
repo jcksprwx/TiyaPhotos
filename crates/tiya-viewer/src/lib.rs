@@ -15,11 +15,11 @@ pub enum ViewerBackground {
     LightPaper,
 }
 
-/// Cubic ease-out curve for smooth Picasa-style photo open & zoom animations.
+/// Cubic/Quartic ease-out curve for smooth Picasa-style photo open & zoom animations.
 #[inline]
 pub fn ease_out_cubic(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
-    1.0 - (1.0 - t).powi(3)
+    1.0 - (1.0 - t).powi(4)
 }
 
 /// Viewport transform state for the active photo.

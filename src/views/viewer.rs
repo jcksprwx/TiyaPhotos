@@ -135,11 +135,13 @@ impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
         }
 
         if let Some(handle) = self.handle {
-            let anim_scale = 0.88 + 0.12 * ease_out_cubic(self.open_progress);
+            let eased = ease_out_cubic(self.open_progress);
+            let anim_scale = 0.85 + 0.15 * eased;
+            let slide_y = (1.0 - eased) * 18.0;
             let w = self.dimensions.width.max(1) as f32 * self.transform.zoom * anim_scale;
             let h = self.dimensions.height.max(1) as f32 * self.transform.zoom * anim_scale;
             let cx = bounds.width / 2.0 + self.transform.pan_x;
-            let cy = bounds.height / 2.0 + self.transform.pan_y;
+            let cy = bounds.height / 2.0 + self.transform.pan_y + slide_y;
 
             frame.with_save(|frame| {
                 frame.translate(iced::Vector::new(cx, cy));

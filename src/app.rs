@@ -82,6 +82,10 @@ impl TiyaPhotosApp {
         self.state.viewer_session = ViewerSession::from_items(items, idx);
         self.state.in_viewer = true;
         self.state.viewer_open_progress = 0.0;
+        self.state.viewer_open_started = Some(std::time::Instant::now());
+        if let Some(thumb_handle) = self.state.thumbnails.get(&path) {
+            self.state.active_image_handle = Some(thumb_handle.clone());
+        }
 
         let mark_task = if let Some(db) = self.state.db.clone() {
             let p = path.clone();
@@ -512,6 +516,7 @@ impl TiyaPhotosApp {
                     self.state.viewer_session.transform.pan_x = 0.0;
                     self.state.viewer_session.transform.pan_y = 0.0;
                     self.state.viewer_open_progress = 0.0;
+                    self.state.viewer_open_started = Some(std::time::Instant::now());
                     self.state.active_image_handle = Some(iced_image::Handle::from_rgba(
                         loaded.dimensions.width,
                         loaded.dimensions.height,
@@ -773,10 +778,18 @@ impl TiyaPhotosApp {
             Message::ApplyBackdrop(raw_hwnd) => {
                 enable_dark_blur_backdrop(raw_hwnd);
             }
-            Message::ViewerFrameTick => {
-                if self.state.viewer_open_progress < 1.0 {
-                    self.state.viewer_open_progress =
-                        (self.state.viewer_open_progress + 0.08).min(1.0);
+            Message::WindowOpened(id) => {
+                return window::raw_id::<Message>(id).map(Message::ApplyBackdrop);
+            }
+            Message::ViewerFrameTick(now) => {
+                if let Some(started) = self.state.viewer_open_started {
+                    let elapsed = now.duration_since(started).as_secs_f32();
+                    self.state.viewer_open_progress = (elapsed / 0.24).min(1.0);
+                    if self.state.viewer_open_progress >= 1.0 {
+                        self.state.viewer_open_started = None;
+                    }
+                } else {
+                    self.state.viewer_open_progress = 1.0;
                 }
             }
         }
@@ -784,14 +797,17 @@ impl TiyaPhotosApp {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        let mut subs = vec![window::events().filter_map(|(_id, event)| match event {
-            window::Event::FileDropped(path) => Some(Message::FileDropped(path)),
-            _ => None,
-        })];
+        let mut subs = vec![
+            window::open_events().map(Message::WindowOpened),
+            window::events().filter_map(|(_id, event)| match event {
+                window::Event::FileDropped(path) => Some(Message::FileDropped(path)),
+                _ => None,
+            }),
+        ];
 
         if self.state.in_viewer {
             if self.state.viewer_open_progress < 1.0 {
-                subs.push(window::frames().map(|_| Message::ViewerFrameTick));
+                subs.push(window::frames().map(Message::ViewerFrameTick));
             }
 
             subs.push(keyboard::listen().filter_map(|event| match event {
@@ -837,7 +853,7 @@ impl TiyaPhotosApp {
         let bg = if self.state.in_viewer
             && self.state.settings.viewer_background == ViewerBackground::DarkBlur
         {
-            iced::Color::from_rgba8(6, 8, 14, 0.72)
+            iced::Color::TRANSPARENT
         } else {
             theme.palette().background
         };
