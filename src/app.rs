@@ -95,6 +95,8 @@ impl TiyaPhotosApp {
         self.state.viewer_transition = ViewerTransition::Zoom;
         self.state.prev_viewer_snapshot = None;
         self.state.viewer_preview_path = None;
+        self.state.viewer_hud_hovered = false;
+        self.state.viewer_hud_progress = 0.0;
 
         let mark_task = if let Some(db) = self.state.db.clone() {
             let p = path.clone();
@@ -821,6 +823,9 @@ impl TiyaPhotosApp {
             Message::ViewerToggleInfo => {
                 self.state.show_info_panel = !self.state.show_info_panel;
             }
+            Message::ViewerHudHover(hovered) => {
+                self.state.viewer_hud_hovered = hovered;
+            }
             Message::ViewerToggleFullscreen => {
                 self.state.viewer_session.is_fullscreen =
                     !self.state.viewer_session.is_fullscreen;
@@ -1065,6 +1070,15 @@ impl TiyaPhotosApp {
                     self.state.viewer_session.step_smooth(dt);
                 }
 
+                let hud_step = dt.clamp(0.001, 0.05) / 0.16;
+                if self.state.viewer_hud_hovered {
+                    self.state.viewer_hud_progress =
+                        (self.state.viewer_hud_progress + hud_step).min(1.0);
+                } else {
+                    self.state.viewer_hud_progress =
+                        (self.state.viewer_hud_progress - hud_step).max(0.0);
+                }
+
                 if let Some(started) = self.state.viewer_open_started {
                     let elapsed = now.duration_since(started).as_secs_f32();
                     self.state.viewer_open_progress = (elapsed / 0.26).min(1.0);
@@ -1141,11 +1155,15 @@ impl TiyaPhotosApp {
             }),
         ];
 
+        let hud_animating = (self.state.viewer_hud_hovered && self.state.viewer_hud_progress < 1.0)
+            || (!self.state.viewer_hud_hovered && self.state.viewer_hud_progress > 0.0);
+
         if self.state.app_open_progress < 1.0
             || self.state.closing_started.is_some()
             || (self.state.in_viewer
                 && (self.state.viewer_open_progress < 1.0
-                    || !self.state.viewer_session.is_settled()))
+                    || !self.state.viewer_session.is_settled()
+                    || hud_animating))
         {
             subs.push(window::frames().map(Message::ViewerFrameTick));
         }

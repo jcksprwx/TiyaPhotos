@@ -7,7 +7,8 @@ use iced::border::Radius;
 use iced::mouse;
 use iced::widget::canvas::{self, Canvas, Event, Frame, Geometry};
 use iced::widget::{
-    button, column, container, image as iced_image, row, rule, stack, svg, text, tooltip, Space,
+    button, column, container, image as iced_image, mouse_area, row, rule, stack, svg, text,
+    tooltip, Space,
 };
 use iced::{
     Alignment, Background, Border, Color, Element, Length, Point, Rectangle, Renderer, Shadow,
@@ -581,13 +582,54 @@ pub fn render_viewer(state: &AppState, tokens: TiyaTokens) -> Element<'_, Messag
         ..Default::default()
     });
 
-    let mut bottom_hud = column![caption_pill, pill_bar]
-        .spacing(6)
+    let hud_eased = ease_out_cubic(state.viewer_hud_progress);
+    let bottom_zone: Element<'_, Message> = if hud_eased <= 0.01 {
+        let handle_bar = container(Space::new().width(Length::Fixed(110.0)).height(Length::Fixed(4.0)))
+            .style(|_t| container::Style {
+                background: Some(Background::Color(Color::from_rgba8(255, 255, 255, 0.28))),
+                border: Border {
+                    color: Color::TRANSPARENT,
+                    width: 0.0,
+                    radius: Radius::from(99.0),
+                },
+                ..Default::default()
+            });
+        mouse_area(
+            container(handle_bar)
+                .width(Length::Fill)
+                .height(Length::Fixed(76.0))
+                .align_x(Alignment::Center)
+                .align_y(Alignment::End)
+                .padding([0, 0]),
+        )
+        .on_enter(Message::ViewerHudHover(true))
+        .on_exit(Message::ViewerHudHover(false))
+        .into()
+    } else {
+        let mut bottom_hud = column![caption_pill, pill_bar]
+            .spacing(6)
+            .align_x(Alignment::Center);
+
+        if session.show_filmstrip && !session.items.is_empty() {
+            bottom_hud = bottom_hud.push(render_filmstrip(state, tokens));
+        }
+
+        let slide_offset = (1.0 - hud_eased) * 28.0;
+        let padded_hud = container(
+            column![
+                bottom_hud,
+                Space::new().height(Length::Fixed(slide_offset)),
+            ]
+            .align_x(Alignment::Center),
+        )
+        .width(Length::Fill)
         .align_x(Alignment::Center);
 
-    if session.show_filmstrip && !session.items.is_empty() {
-        bottom_hud = bottom_hud.push(render_filmstrip(state, tokens));
-    }
+        mouse_area(padded_hud)
+            .on_enter(Message::ViewerHudHover(true))
+            .on_exit(Message::ViewerHudHover(false))
+            .into()
+    };
 
     let top_right_close = row![
         Space::new().width(Length::Fill),
@@ -618,7 +660,7 @@ pub fn render_viewer(state: &AppState, tokens: TiyaTokens) -> Element<'_, Messag
         column![
             top_right_close,
             Space::new().height(Length::Fill),
-            bottom_hud,
+            bottom_zone,
         ]
         .width(Length::Fill)
         .height(Length::Fill)

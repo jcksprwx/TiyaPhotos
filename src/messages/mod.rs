@@ -73,6 +73,7 @@ pub enum Message {
     ViewerToggleFilmstrip,
     ViewerToggleFullscreen,
     ViewerToggleInfo,
+    ViewerHudHover(bool),
     SlideshowTick,
     AnimationTick,
     // Editor
