@@ -108,13 +108,11 @@ async function loadLatestRelease() {
     const findAsset = (name) =>
       assets.find((a) => a.name && a.name.toLowerCase() === name.toLowerCase());
 
-    const setup = findAsset("TiyaPhotos-Setup-x64.exe");
-    const portable = findAsset("TiyaPhotos.exe");
-    const arm64 = findAsset("TiyaPhotos-arm64.exe");
+    const setupX64 = findAsset("TiyaPhotos-Setup-x64.exe");
+    const setupArm64 = findAsset("TiyaPhotos-Setup-arm64.exe");
 
-    if (setup) document.getElementById("dlSetupX64").href = setup.browser_download_url;
-    if (portable) document.getElementById("dlPortableX64").href = portable.browser_download_url;
-    if (arm64) document.getElementById("dlArm64").href = arm64.browser_download_url;
+    if (setupX64) document.getElementById("dlSetupX64").href = setupX64.browser_download_url;
+    if (setupArm64) document.getElementById("dlSetupArm64").href = setupArm64.browser_download_url;
   } catch {
     // Fallback links already point to /releases/latest
   }

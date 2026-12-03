@@ -7,6 +7,13 @@
 #define MyAppURL "https://github.com/jcksprwx/TiyaPhotos"
 #define MyAppExeName "TiyaPhotos.exe"
 
+#ifndef MyOutputName
+  #define MyOutputName "TiyaPhotos-Setup-x64"
+#endif
+#ifndef MyExeSource
+  #define MyExeSource "..\target\release\TiyaPhotos.exe"
+#endif
+
 [Setup]
 AppId={{8D6B2A1E-9C4F-4E3B-A7D1-TIYAPHOTOS01}
 AppName={#MyAppName}
@@ -21,14 +28,14 @@ DefaultDirName={autopf}\{#MyAppPublisher}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
 OutputDir=..\dist
-OutputBaseFilename=TiyaPhotos-Setup-x64
+OutputBaseFilename={#MyOutputName}
 SetupIconFile=..\assets\icons\tiya-icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
+ArchitecturesAllowed=x64compatible arm64
+ArchitecturesInstallIn64BitMode=x64compatible arm64
 PrivilegesRequired=lowest
 
 [Languages]
@@ -38,7 +45,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "..\target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#MyExeSource}"; DestDir: "{app}"; DestName: "{#MyAppExeName}"; Flags: ignoreversion
 Source: "..\assets\icons\tiya-icon.ico"; DestDir: "{app}\assets\icons"; Flags: ignoreversion
 Source: "..\assets\logos\tiya-logo.png"; DestDir: "{app}\assets\logos"; Flags: ignoreversion
 
