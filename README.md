@@ -40,10 +40,10 @@ A blazing-fast, 100% pure Rust photo viewer, 50,000+ photo gallery, and nondestr
 
 | | Feature | What Makes It Different |
 | :--- | :--- | :--- |
-| 🚀 | **Picasa-Style Instant Viewer** | Borderless frosted dark-blur overlay sized cleanly above the Windows taskbar, fitting photos directly to the window from frame 0. Smooth zoom-in/out on open &amp; close, and fluid horizontal slide transitions on Next / Previous navigation. |
+| 🚀 | **Picasa-Style Instant Viewer** | Borderless frosted dark-blur overlay sized cleanly above the Windows taskbar, fitting photos directly to the window from frame 0. Smooth zoom/fade on open &amp; close, cross-slide dissolve on Next / Previous navigation, and a glassmorphic pill toolbar with crisp SVG icons &amp; hover detail tooltips. |
 | ⚡ | **Instant HEIC / HEIF &amp; RAW** | Extracts embedded HEIC/AVIF thumbnails via Windows WIC in milliseconds while decoding full resolution in the background, paired with concurrent neighbor preloading and zero-copy `Arc` RAM cache hits. |
 | 🗂️ | **50,000+ Photo Virtualized Grid** | Renders and thumbnails only visible tiles using a strictly byte-budgeted LRU RAM cache (128 MB–8 GB), BLAKE3-sharded disk thumbnails, zero-allocation ASCII sorting, and SQLite WAL indexing. |
-| 🎨 | **Nondestructive Studio Editor** | Rayon-parallel adjustments for Exposure, Brightness, Contrast, Saturation, Highlights, Shadows, Temperature, Tint, Sharpening, Denoise, Crop, Rotate &amp; Flip — with Undo/Redo, Before/After toggle, and Save Copy export. |
+| 🎨 | **Nondestructive Studio Editor** | Fast `1400px` interactive slider preview + Rayon-parallel full-resolution export for Exposure, Brightness, Contrast, Saturation, Highlights, Shadows, Temperature, Tint, Sharpening, Denoise, Crop, Rotate &amp; Flip — with Undo/Redo and Before/After toggle. |
 | 🔒 | **100% Local &amp; Private** | No cloud uploads, no background bloat, no telemetry. Includes BLAKE3 exact duplicate detection, EXIF/GPS inspector, Windows `HKCU` file associations, and one-click GitHub Releases auto-update. |
 
 ---
