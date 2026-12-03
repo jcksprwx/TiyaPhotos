@@ -6,10 +6,7 @@ fn main() {
         res.set_icon("assets/icons/tiya-icon.ico");
         res.set("ProductName", "Tiya Photos");
         res.set("CompanyName", "Rituraj (Tiya Software)");
-        res.set(
-            "FileDescription",
-            "Tiya Photos by Rituraj — Your photos. Your memories. Your world.",
-        );
+        res.set("FileDescription", "Tiya Photos");
         res.set("LegalCopyright", "Copyright (C) Rituraj — Tiya Software");
         if let Err(err) = res.compile() {
             println!("cargo:warning=winresource compile skipped: {err}");
