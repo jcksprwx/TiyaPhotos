@@ -5,7 +5,7 @@ use crate::services::{
     preload_paths_async, scan_folder_async, start_folder_watcher,
 };
 use crate::settings::{default_settings_path, save_settings_to, UserSettings};
-use crate::state::{AppState, CloseTarget, NavSection};
+use crate::state::{AppState, CloseTarget, NavSection, ViewerTransition};
 use chrono::Utc;
 use iced::keyboard;
 use iced::widget::image as iced_image;
@@ -82,6 +82,7 @@ impl TiyaPhotosApp {
         let idx = items.iter().position(|p| p == &path).unwrap_or(0);
         self.state.viewer_session = ViewerSession::from_items(items, idx);
         self.state.in_viewer = true;
+        self.state.viewer_transition = ViewerTransition::Zoom;
         if let Some(thumb_handle) = self.state.thumbnails.get(&path) {
             self.state.active_image_handle = Some(thumb_handle.clone());
             self.state.viewer_open_progress = 0.0;
@@ -551,6 +552,7 @@ impl TiyaPhotosApp {
             Message::ExitViewer => {
                 self.state.viewer_session.slideshow_active = false;
                 if self.state.in_viewer && self.state.active_image_handle.is_some() {
+                    self.state.viewer_transition = ViewerTransition::Zoom;
                     self.state.closing_target = Some(CloseTarget::ExitToLibrary);
                     self.state.closing_started = Some(std::time::Instant::now());
                     self.state.viewer_open_started = None;
@@ -560,18 +562,21 @@ impl TiyaPhotosApp {
             }
             Message::ViewerNext | Message::SlideshowTick => {
                 if self.state.in_viewer {
+                    self.state.viewer_transition = ViewerTransition::SlideNext;
                     self.state.viewer_session.next();
                     return self.load_current_viewer_photo();
                 }
             }
             Message::ViewerPrev => {
                 if self.state.in_viewer {
+                    self.state.viewer_transition = ViewerTransition::SlidePrev;
                     self.state.viewer_session.prev();
                     return self.load_current_viewer_photo();
                 }
             }
             Message::ViewerFirst => {
                 if self.state.in_viewer {
+                    self.state.viewer_transition = ViewerTransition::SlidePrev;
                     self.state.viewer_session.select(0);
                     return self.load_current_viewer_photo();
                 }
@@ -579,11 +584,17 @@ impl TiyaPhotosApp {
             Message::ViewerLast => {
                 if self.state.in_viewer && !self.state.viewer_session.items.is_empty() {
                     let last = self.state.viewer_session.items.len() - 1;
+                    self.state.viewer_transition = ViewerTransition::SlideNext;
                     self.state.viewer_session.select(last);
                     return self.load_current_viewer_photo();
                 }
             }
             Message::ViewerSelectIndex(idx) => {
+                self.state.viewer_transition = if idx >= self.state.viewer_session.current_index {
+                    ViewerTransition::SlideNext
+                } else {
+                    ViewerTransition::SlidePrev
+                };
                 self.state.viewer_session.select(idx);
                 return self.load_current_viewer_photo();
             }
@@ -821,6 +832,7 @@ impl TiyaPhotosApp {
             }
             Message::WindowClose => {
                 if self.state.closing_target.is_none() {
+                    self.state.viewer_transition = ViewerTransition::Zoom;
                     self.state.closing_target = Some(CloseTarget::CloseWindow);
                     self.state.closing_started = Some(std::time::Instant::now());
                     self.state.viewer_open_started = None;

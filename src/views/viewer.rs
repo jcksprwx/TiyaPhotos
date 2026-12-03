@@ -1,7 +1,7 @@
 use crate::components::filmstrip::render_filmstrip;
 use crate::components::metadata_panel::render_metadata_panel;
 use crate::messages::Message;
-use crate::state::AppState;
+use crate::state::{AppState, ViewerTransition};
 use crate::theme::TiyaTokens;
 use iced::border::Radius;
 use iced::mouse;
@@ -24,6 +24,7 @@ struct PhotoCanvas<'a> {
     transform: ViewportTransform,
     background: ViewerBackground,
     open_progress: f32,
+    transition: ViewerTransition,
 }
 
 impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
@@ -147,11 +148,18 @@ impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
 
         if let Some(handle) = self.handle {
             let eased = ease_out_cubic(self.open_progress);
-            let anim_scale = 0.80 + 0.20 * eased;
-            let slide_y = (1.0 - eased) * 18.0;
+            let (anim_scale, slide_x, slide_y) = match self.transition {
+                ViewerTransition::Zoom => (0.80 + 0.20 * eased, 0.0, (1.0 - eased) * 18.0),
+                ViewerTransition::SlideNext => {
+                    (1.0, (1.0 - eased) * (bounds.width * 0.22).min(240.0), 0.0)
+                }
+                ViewerTransition::SlidePrev => {
+                    (1.0, -(1.0 - eased) * (bounds.width * 0.22).min(240.0), 0.0)
+                }
+            };
             let w = self.dimensions.width.max(1) as f32 * self.transform.zoom * anim_scale;
             let h = self.dimensions.height.max(1) as f32 * self.transform.zoom * anim_scale;
-            let cx = bounds.width / 2.0 + self.transform.pan_x;
+            let cx = bounds.width / 2.0 + self.transform.pan_x + slide_x;
             let cy = bounds.height / 2.0 + self.transform.pan_y + slide_y;
 
             frame.with_save(|frame| {
@@ -252,6 +260,7 @@ pub fn render_viewer(state: &AppState, tokens: TiyaTokens) -> Element<'_, Messag
             transform: session.transform,
             background: state.settings.viewer_background,
             open_progress: state.viewer_open_progress,
+            transition: state.viewer_transition,
         })
         .width(Length::Fill)
         .height(Length::Fill)

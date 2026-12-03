@@ -59,6 +59,14 @@ pub enum CloseTarget {
     CloseWindow,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ViewerTransition {
+    #[default]
+    Zoom,
+    SlideNext,
+    SlidePrev,
+}
+
 pub struct AppState {
     pub active_section: NavSection,
     pub launch_path: Option<PathBuf>,
@@ -104,6 +112,7 @@ pub struct AppState {
     pub viewer_open_progress: f32,
     pub viewer_open_started: Option<std::time::Instant>,
     pub viewer_last_frame: Option<std::time::Instant>,
+    pub viewer_transition: ViewerTransition,
     pub closing_target: Option<CloseTarget>,
     pub closing_started: Option<std::time::Instant>,
     pub app_open_started: Option<std::time::Instant>,
@@ -164,6 +173,7 @@ impl Default for AppState {
             viewer_open_progress: 1.0,
             viewer_open_started: None,
             viewer_last_frame: None,
+            viewer_transition: ViewerTransition::Zoom,
             closing_target: None,
             closing_started: None,
             app_open_started: Some(std::time::Instant::now()),
