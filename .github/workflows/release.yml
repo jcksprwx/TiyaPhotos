@@ -67,6 +67,6 @@ jobs:
           name: "Tiya Photos ${{ github.ref_name }}"
           generate_release_notes: true
           files: |
-            artifacts/windows-x64/TiyaPhotos.exe
-            artifacts/windows-x64/TiyaPhotos-Setup-x64.exe
-            artifacts/windows-arm64/TiyaPhotos-arm64.exe
+            artifacts/windows-x64/**/TiyaPhotos.exe
+            artifacts/windows-x64/**/TiyaPhotos-Setup-x64.exe
+            artifacts/windows-arm64/**/TiyaPhotos-arm64.exe
