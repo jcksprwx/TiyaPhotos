@@ -25,6 +25,8 @@ struct PhotoCanvas<'a> {
     background: ViewerBackground,
     open_progress: f32,
     transition: ViewerTransition,
+    fit_to_window: bool,
+    is_preview: bool,
 }
 
 impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
@@ -157,8 +159,25 @@ impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
                     (1.0, -(1.0 - eased) * (bounds.width * 0.22).min(240.0), 0.0)
                 }
             };
-            let w = self.dimensions.width.max(1) as f32 * self.transform.zoom * anim_scale;
-            let h = self.dimensions.height.max(1) as f32 * self.transform.zoom * anim_scale;
+            let img_w = self.dimensions.width.max(1) as f32;
+            let img_h = self.dimensions.height.max(1) as f32;
+            let eff_zoom = if self.fit_to_window {
+                let (rot_w, rot_h) = if self.transform.rotation_quarters.rem_euclid(2) == 1 {
+                    (img_h, img_w)
+                } else {
+                    (img_w, img_h)
+                };
+                let fit = (bounds.width / rot_w).min(bounds.height / rot_h);
+                if self.is_preview {
+                    fit
+                } else {
+                    fit.min(1.0)
+                }
+            } else {
+                self.transform.zoom
+            };
+            let w = img_w * eff_zoom * anim_scale;
+            let h = img_h * eff_zoom * anim_scale;
             let cx = bounds.width / 2.0 + self.transform.pan_x + slide_x;
             let cy = bounds.height / 2.0 + self.transform.pan_y + slide_y;
 
@@ -249,6 +268,8 @@ pub fn render_viewer(state: &AppState, tokens: TiyaTokens) -> Element<'_, Messag
         .into()
     } else {
         let dims = state.active_image_dimensions;
+        let is_preview = state.active_photo.as_ref().map(|p| p.path.as_path())
+            != session.current_path();
         Canvas::new(PhotoCanvas {
             handle: state.active_image_handle.as_ref(),
             backdrop_handle: state.viewer_backdrop_handle.as_ref(),
@@ -257,6 +278,8 @@ pub fn render_viewer(state: &AppState, tokens: TiyaTokens) -> Element<'_, Messag
             background: state.settings.viewer_background,
             open_progress: state.viewer_open_progress,
             transition: state.viewer_transition,
+            fit_to_window: session.fit_to_window,
+            is_preview,
         })
         .width(Length::Fill)
         .height(Length::Fill)

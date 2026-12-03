@@ -667,6 +667,16 @@ impl TiyaPhotosApp {
                 cursor_x,
                 cursor_y,
             } => {
+                if self.state.viewer_session.fit_to_window {
+                    self.state.viewer_session.fit_to_window = false;
+                    let fit = ViewportTransform::fit_zoom(
+                        self.state.active_image_dimensions,
+                        (1100.0, 700.0),
+                    );
+                    let mut t = self.state.viewer_session.transform;
+                    t.zoom = fit;
+                    self.state.viewer_session.snap_transform(t);
+                }
                 self.state
                     .viewer_session
                     .target_transform
@@ -676,6 +686,16 @@ impl TiyaPhotosApp {
                 }
             }
             Message::ViewerZoomStep(factor) => {
+                if self.state.viewer_session.fit_to_window {
+                    self.state.viewer_session.fit_to_window = false;
+                    let fit = ViewportTransform::fit_zoom(
+                        self.state.active_image_dimensions,
+                        (1100.0, 700.0),
+                    );
+                    let mut t = self.state.viewer_session.transform;
+                    t.zoom = fit;
+                    self.state.viewer_session.snap_transform(t);
+                }
                 self.state
                     .viewer_session
                     .target_transform
@@ -685,10 +705,25 @@ impl TiyaPhotosApp {
                 }
             }
             Message::ViewerPan { dx, dy } => {
+                if self.state.viewer_session.fit_to_window {
+                    self.state.viewer_session.fit_to_window = false;
+                    let fit = ViewportTransform::fit_zoom(
+                        self.state.active_image_dimensions,
+                        (1100.0, 700.0),
+                    );
+                    let mut t = self.state.viewer_session.transform;
+                    t.zoom = fit;
+                    self.state.viewer_session.snap_transform(t);
+                }
                 self.state.viewer_session.transform.pan_by(dx, dy);
                 self.state.viewer_session.target_transform.pan_by(dx, dy);
             }
             Message::ViewerFit => {
+                self.state.viewer_session.fit_to_window = true;
+                self.state.viewer_session.transform.pan_x = 0.0;
+                self.state.viewer_session.transform.pan_y = 0.0;
+                self.state.viewer_session.target_transform.pan_x = 0.0;
+                self.state.viewer_session.target_transform.pan_y = 0.0;
                 if let Some(photo) = &self.state.active_photo {
                     self.state
                         .viewer_session
@@ -700,6 +735,7 @@ impl TiyaPhotosApp {
                 }
             }
             Message::ViewerActualSize => {
+                self.state.viewer_session.fit_to_window = false;
                 self.state.viewer_session.target_transform.actual_size();
                 if self.state.viewer_last_frame.is_none() {
                     self.state.viewer_last_frame = Some(std::time::Instant::now());

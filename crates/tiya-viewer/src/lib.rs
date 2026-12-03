@@ -111,6 +111,7 @@ pub struct ViewerSession {
     pub slideshow_active: bool,
     pub is_fullscreen: bool,
     pub show_filmstrip: bool,
+    pub fit_to_window: bool,
 }
 
 impl ViewerSession {
@@ -128,6 +129,7 @@ impl ViewerSession {
             slideshow_active: false,
             is_fullscreen: false,
             show_filmstrip: true,
+            fit_to_window: true,
         }
     }
 
@@ -167,6 +169,7 @@ impl ViewerSession {
             return None;
         }
         self.current_index = (self.current_index + 1) % self.items.len();
+        self.fit_to_window = true;
         self.snap_transform(ViewportTransform::default());
         self.current_path()
     }
@@ -180,6 +183,7 @@ impl ViewerSession {
         } else {
             self.current_index - 1
         };
+        self.fit_to_window = true;
         self.snap_transform(ViewportTransform::default());
         self.current_path()
     }
@@ -187,6 +191,7 @@ impl ViewerSession {
     pub fn select(&mut self, index: usize) -> Option<&Path> {
         if index < self.items.len() {
             self.current_index = index;
+            self.fit_to_window = true;
             self.snap_transform(ViewportTransform::default());
             self.current_path()
         } else {
