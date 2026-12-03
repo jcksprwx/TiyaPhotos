@@ -516,11 +516,12 @@ impl TiyaPhotosApp {
             Message::PhotoDecoded(Ok(loaded)) => {
                 if self.state.viewer_session.current_path() == Some(loaded.path.as_path()) {
                     let fit = ViewportTransform::fit_zoom(loaded.dimensions, (1100.0, 700.0));
-                    self.state.viewer_session.transform.zoom = fit;
-                    self.state.viewer_session.transform.pan_x = 0.0;
-                    self.state.viewer_session.transform.pan_y = 0.0;
+                    let mut t = ViewportTransform::default();
+                    t.zoom = fit;
+                    self.state.viewer_session.snap_transform(t);
                     self.state.viewer_open_progress = 0.0;
                     self.state.viewer_open_started = Some(std::time::Instant::now());
+                    self.state.viewer_last_frame = Some(std::time::Instant::now());
                     self.state.active_image_handle = Some(iced_image::Handle::from_rgba(
                         loaded.dimensions.width,
                         loaded.dimensions.height,
@@ -575,39 +576,63 @@ impl TiyaPhotosApp {
             } => {
                 self.state
                     .viewer_session
-                    .transform
+                    .target_transform
                     .zoom_around_cursor(factor, cursor_x, cursor_y);
+                if self.state.viewer_last_frame.is_none() {
+                    self.state.viewer_last_frame = Some(std::time::Instant::now());
+                }
             }
             Message::ViewerZoomStep(factor) => {
                 self.state
                     .viewer_session
-                    .transform
+                    .target_transform
                     .zoom_around_cursor(factor, 0.0, 0.0);
+                if self.state.viewer_last_frame.is_none() {
+                    self.state.viewer_last_frame = Some(std::time::Instant::now());
+                }
             }
             Message::ViewerPan { dx, dy } => {
                 self.state.viewer_session.transform.pan_by(dx, dy);
+                self.state.viewer_session.target_transform.pan_by(dx, dy);
             }
             Message::ViewerFit => {
                 if let Some(photo) = &self.state.active_photo {
                     self.state
                         .viewer_session
-                        .transform
+                        .target_transform
                         .fit_to_window(photo.dimensions, (1100.0, 700.0));
+                    if self.state.viewer_last_frame.is_none() {
+                        self.state.viewer_last_frame = Some(std::time::Instant::now());
+                    }
                 }
             }
             Message::ViewerActualSize => {
-                self.state.viewer_session.transform.actual_size();
+                self.state.viewer_session.target_transform.actual_size();
+                if self.state.viewer_last_frame.is_none() {
+                    self.state.viewer_last_frame = Some(std::time::Instant::now());
+                }
             }
-            Message::ViewerRotateLeft => self.state.viewer_session.transform.rotate_left(),
-            Message::ViewerRotateRight => self.state.viewer_session.transform.rotate_right(),
+            Message::ViewerRotateLeft => {
+                self.state.viewer_session.transform.rotate_left();
+                self.state.viewer_session.target_transform.rotate_left();
+            }
+            Message::ViewerRotateRight => {
+                self.state.viewer_session.transform.rotate_right();
+                self.state.viewer_session.target_transform.rotate_right();
+            }
             Message::ViewerFlipHorizontal => {
+                self.state.viewer_session.transform.toggle_flip_horizontal();
                 self.state
                     .viewer_session
-                    .transform
+                    .target_transform
                     .toggle_flip_horizontal();
             }
             Message::ViewerFlipVertical => {
                 self.state.viewer_session.transform.toggle_flip_vertical();
+                self.state
+                    .viewer_session
+                    .target_transform
+                    .toggle_flip_vertical();
             }
             Message::ViewerToggleSlideshow => {
                 self.state.viewer_session.slideshow_active =
@@ -801,6 +826,17 @@ impl TiyaPhotosApp {
                 return window::raw_id::<Message>(id).map(Message::ApplyBackdrop);
             }
             Message::ViewerFrameTick(now) => {
+                let dt = self
+                    .state
+                    .viewer_last_frame
+                    .map(|prev| now.duration_since(prev).as_secs_f32())
+                    .unwrap_or(1.0 / 60.0);
+                self.state.viewer_last_frame = Some(now);
+
+                if !self.state.viewer_session.is_settled() {
+                    self.state.viewer_session.step_smooth(dt);
+                }
+
                 if let Some(started) = self.state.viewer_open_started {
                     let elapsed = now.duration_since(started).as_secs_f32();
                     self.state.viewer_open_progress = (elapsed / 0.24).min(1.0);
@@ -809,6 +845,12 @@ impl TiyaPhotosApp {
                     }
                 } else {
                     self.state.viewer_open_progress = 1.0;
+                }
+
+                if self.state.viewer_open_progress >= 1.0
+                    && self.state.viewer_session.is_settled()
+                {
+                    self.state.viewer_last_frame = None;
                 }
             }
             Message::CheckForUpdates => {
@@ -868,7 +910,7 @@ impl TiyaPhotosApp {
         ];
 
         if self.state.in_viewer {
-            if self.state.viewer_open_progress < 1.0 {
+            if self.state.viewer_open_progress < 1.0 || !self.state.viewer_session.is_settled() {
                 subs.push(window::frames().map(Message::ViewerFrameTick));
             }
 

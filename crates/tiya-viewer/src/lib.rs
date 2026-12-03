@@ -107,6 +107,7 @@ pub struct ViewerSession {
     pub items: Vec<PathBuf>,
     pub current_index: usize,
     pub transform: ViewportTransform,
+    pub target_transform: ViewportTransform,
     pub slideshow_active: bool,
     pub is_fullscreen: bool,
     pub show_filmstrip: bool,
@@ -123,6 +124,7 @@ impl ViewerSession {
             items,
             current_index: clamped,
             transform: ViewportTransform::default(),
+            target_transform: ViewportTransform::default(),
             slideshow_active: false,
             is_fullscreen: false,
             show_filmstrip: true,
@@ -133,12 +135,39 @@ impl ViewerSession {
         self.items.get(self.current_index).map(PathBuf::as_path)
     }
 
+    /// Returns true if current transform has settled to target_transform.
+    pub fn is_settled(&self) -> bool {
+        (self.transform.zoom - self.target_transform.zoom).abs() < 0.0005
+            && (self.transform.pan_x - self.target_transform.pan_x).abs() < 0.25
+            && (self.transform.pan_y - self.target_transform.pan_y).abs() < 0.25
+    }
+
+    /// Frame-rate independent exponential smoothing toward `target_transform`.
+    pub fn step_smooth(&mut self, dt_secs: f32) {
+        let alpha = 1.0 - (-18.0 * dt_secs.clamp(0.001, 0.05)).exp();
+        self.transform.zoom += (self.target_transform.zoom - self.transform.zoom) * alpha;
+        self.transform.pan_x += (self.target_transform.pan_x - self.transform.pan_x) * alpha;
+        self.transform.pan_y += (self.target_transform.pan_y - self.transform.pan_y) * alpha;
+        self.transform.rotation_quarters = self.target_transform.rotation_quarters;
+        self.transform.flip_horizontal = self.target_transform.flip_horizontal;
+        self.transform.flip_vertical = self.target_transform.flip_vertical;
+
+        if self.is_settled() {
+            self.transform = self.target_transform;
+        }
+    }
+
+    pub fn snap_transform(&mut self, t: ViewportTransform) {
+        self.transform = t;
+        self.target_transform = t;
+    }
+
     pub fn next(&mut self) -> Option<&Path> {
         if self.items.is_empty() {
             return None;
         }
         self.current_index = (self.current_index + 1) % self.items.len();
-        self.transform = ViewportTransform::default();
+        self.snap_transform(ViewportTransform::default());
         self.current_path()
     }
 
@@ -151,14 +180,14 @@ impl ViewerSession {
         } else {
             self.current_index - 1
         };
-        self.transform = ViewportTransform::default();
+        self.snap_transform(ViewportTransform::default());
         self.current_path()
     }
 
     pub fn select(&mut self, index: usize) -> Option<&Path> {
         if index < self.items.len() {
             self.current_index = index;
-            self.transform = ViewportTransform::default();
+            self.snap_transform(ViewportTransform::default());
             self.current_path()
         } else {
             None
