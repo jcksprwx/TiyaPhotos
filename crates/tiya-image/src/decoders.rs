@@ -238,44 +238,48 @@ pub fn decode_raw(bytes: &[u8], format: ImageFormat) -> TiyaResult<DecodedImage>
 
 /// Decode HEIC / HEIF / AVIF (or fallback raster) using Windows Imaging Component (WIC).
 #[cfg(windows)]
-pub fn decode_wic(bytes: &[u8], format: ImageFormat) -> TiyaResult<DecodedImage> {
-    use windows::Win32::Graphics::Imaging::{
-        CLSID_WICImagingFactory, GUID_WICPixelFormat32bppRGBA, IWICImagingFactory,
-        WICBitmapDitherTypeNone, WICBitmapPaletteTypeMedianCut, WICDecodeMetadataCacheOnDemand,
-    };
+fn with_wic_factory<T>(
+    f: impl FnOnce(&windows::Win32::Graphics::Imaging::IWICImagingFactory) -> TiyaResult<T>,
+) -> TiyaResult<T> {
+    use std::cell::RefCell;
+    use windows::Win32::Graphics::Imaging::{CLSID_WICImagingFactory, IWICImagingFactory};
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
     };
 
+    thread_local! {
+        static WIC_FACTORY: RefCell<Option<IWICImagingFactory>> = const { RefCell::new(None) };
+    }
+
+    WIC_FACTORY.with(|cell| {
+        let mut opt = cell.borrow_mut();
+        if opt.is_none() {
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                let factory: IWICImagingFactory =
+                    CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)
+                        .map_err(|e| TiyaError::Decode(format!("WIC factory error: {e}")))?;
+                *opt = Some(factory);
+            }
+        }
+        f(opt.as_ref().expect("WIC factory initialized"))
+    })
+}
+
+#[cfg(windows)]
+unsafe fn wic_source_to_decoded(
+    factory: &windows::Win32::Graphics::Imaging::IWICImagingFactory,
+    source: &windows::Win32::Graphics::Imaging::IWICBitmapSource,
+    format: ImageFormat,
+) -> TiyaResult<DecodedImage> {
+    use windows::Win32::Graphics::Imaging::{
+        GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, WICBitmapPaletteTypeMedianCut,
+    };
+
+    let mut width = 0u32;
+    let mut height = 0u32;
     unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        let factory: IWICImagingFactory =
-            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)
-                .map_err(|e| TiyaError::Decode(format!("WIC factory error: {e}")))?;
-
-        let stream = factory
-            .CreateStream()
-            .map_err(|e| TiyaError::Decode(format!("WIC stream error: {e}")))?;
-        stream
-            .InitializeFromMemory(bytes)
-            .map_err(|e| TiyaError::Decode(format!("WIC memory stream error: {e}")))?;
-
-        let decoder = factory
-            .CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)
-            .map_err(|e| {
-                TiyaError::Decode(format!(
-                    "WIC decoder unavailable for {} (install Windows HEIF/AV1 extension if missing): {e}",
-                    format.display_name()
-                ))
-            })?;
-
-        let frame = decoder
-            .GetFrame(0)
-            .map_err(|e| TiyaError::Decode(format!("WIC GetFrame error: {e}")))?;
-
-        let mut width = 0u32;
-        let mut height = 0u32;
-        frame
+        source
             .GetSize(&mut width, &mut height)
             .map_err(|e| TiyaError::Decode(format!("WIC GetSize error: {e}")))?;
 
@@ -284,7 +288,7 @@ pub fn decode_wic(bytes: &[u8], format: ImageFormat) -> TiyaResult<DecodedImage>
             .map_err(|e| TiyaError::Decode(format!("WIC converter error: {e}")))?;
         converter
             .Initialize(
-                &frame,
+                source,
                 &GUID_WICPixelFormat32bppRGBA,
                 WICBitmapDitherTypeNone,
                 None,
@@ -314,10 +318,236 @@ pub fn decode_wic(bytes: &[u8], format: ImageFormat) -> TiyaResult<DecodedImage>
     }
 }
 
+#[cfg(windows)]
+unsafe fn open_wic_decoder_from_path(
+    factory: &windows::Win32::Graphics::Imaging::IWICImagingFactory,
+    path: &std::path::Path,
+    format: ImageFormat,
+) -> TiyaResult<windows::Win32::Graphics::Imaging::IWICBitmapDecoder> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::GENERIC_READ;
+    use windows::Win32::Graphics::Imaging::WICDecodeMetadataCacheOnDemand;
+
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        factory
+            .CreateDecoderFromFilename(
+                PCWSTR(wide.as_ptr()),
+                None,
+                GENERIC_READ,
+                WICDecodeMetadataCacheOnDemand,
+            )
+            .map_err(|e| {
+                TiyaError::Decode(format!(
+                    "WIC decoder unavailable for {} (install Windows HEIF/AV1 extension if missing): {e}",
+                    format.display_name()
+                ))
+            })
+    }
+}
+
+#[cfg(windows)]
+unsafe fn scale_wic_source(
+    factory: &windows::Win32::Graphics::Imaging::IWICImagingFactory,
+    source: &windows::Win32::Graphics::Imaging::IWICBitmapSource,
+    max_dim: u32,
+) -> TiyaResult<windows::Win32::Graphics::Imaging::IWICBitmapSource> {
+    use windows::core::Interface;
+    use windows::Win32::Graphics::Imaging::{
+        IWICBitmapSource, WICBitmapInterpolationModeLinear,
+    };
+
+    let mut width = 0u32;
+    let mut height = 0u32;
+    unsafe {
+        source
+            .GetSize(&mut width, &mut height)
+            .map_err(|e| TiyaError::Decode(format!("WIC GetSize error: {e}")))?;
+
+        let max_dim = max_dim.max(32);
+        if width <= max_dim && height <= max_dim {
+            return Ok(source.clone());
+        }
+
+        let (tw, th) = if width >= height {
+            let h = ((height as f64 / width.max(1) as f64) * max_dim as f64)
+                .round()
+                .max(1.0) as u32;
+            (max_dim, h)
+        } else {
+            let w = ((width as f64 / height.max(1) as f64) * max_dim as f64)
+                .round()
+                .max(1.0) as u32;
+            (w, max_dim)
+        };
+
+        let scaler = factory
+            .CreateBitmapScaler()
+            .map_err(|e| TiyaError::Decode(format!("WIC scaler error: {e}")))?;
+        scaler
+            .Initialize(source, tw, th, WICBitmapInterpolationModeLinear)
+            .map_err(|e| TiyaError::Decode(format!("WIC scaler init error: {e}")))?;
+        scaler
+            .cast::<IWICBitmapSource>()
+            .map_err(|e| TiyaError::Decode(format!("WIC scaler cast error: {e}")))
+    }
+}
+
+#[cfg(windows)]
+pub fn decode_wic(bytes: &[u8], format: ImageFormat) -> TiyaResult<DecodedImage> {
+    use windows::core::Interface;
+    use windows::Win32::Graphics::Imaging::{IWICBitmapSource, WICDecodeMetadataCacheOnDemand};
+
+    with_wic_factory(|factory| unsafe {
+        let stream = factory
+            .CreateStream()
+            .map_err(|e| TiyaError::Decode(format!("WIC stream error: {e}")))?;
+        stream
+            .InitializeFromMemory(bytes)
+            .map_err(|e| TiyaError::Decode(format!("WIC memory stream error: {e}")))?;
+
+        let decoder = factory
+            .CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)
+            .map_err(|e| {
+                TiyaError::Decode(format!(
+                    "WIC decoder unavailable for {} (install Windows HEIF/AV1 extension if missing): {e}",
+                    format.display_name()
+                ))
+            })?;
+
+        let frame = decoder
+            .GetFrame(0)
+            .map_err(|e| TiyaError::Decode(format!("WIC GetFrame error: {e}")))?;
+        let source: IWICBitmapSource = frame
+            .cast()
+            .map_err(|e| TiyaError::Decode(format!("WIC source cast error: {e}")))?;
+        wic_source_to_decoded(factory, &source, format)
+    })
+}
+
+/// Decode HEIC / HEIF / AVIF directly from a file path via WIC without reading into a temp Vec first.
+#[cfg(windows)]
+pub fn decode_wic_path(path: &std::path::Path, format: ImageFormat) -> TiyaResult<DecodedImage> {
+    use windows::core::Interface;
+    use windows::Win32::Graphics::Imaging::IWICBitmapSource;
+
+    with_wic_factory(|factory| unsafe {
+        let decoder = open_wic_decoder_from_path(factory, path, format)?;
+        let frame = decoder
+            .GetFrame(0)
+            .map_err(|e| TiyaError::Decode(format!("WIC GetFrame error: {e}")))?;
+        let source: IWICBitmapSource = frame
+            .cast()
+            .map_err(|e| TiyaError::Decode(format!("WIC source cast error: {e}")))?;
+        wic_source_to_decoded(factory, &source, format)
+    })
+}
+
+/// Extract an embedded HEIC/AVIF thumbnail or scale the frame directly inside WIC.
+#[cfg(windows)]
+pub fn decode_wic_thumbnail_path(
+    path: &std::path::Path,
+    format: ImageFormat,
+    max_dim: u32,
+) -> TiyaResult<DecodedImage> {
+    use windows::core::Interface;
+    use windows::Win32::Graphics::Imaging::IWICBitmapSource;
+
+    with_wic_factory(|factory| unsafe {
+        let decoder = open_wic_decoder_from_path(factory, path, format)?;
+        let frame = decoder
+            .GetFrame(0)
+            .map_err(|e| TiyaError::Decode(format!("WIC GetFrame error: {e}")))?;
+
+        let source: IWICBitmapSource = if let Ok(thumb) = frame
+            .GetThumbnail()
+            .or_else(|_| decoder.GetThumbnail())
+        {
+            let mut tw = 0u32;
+            let mut th = 0u32;
+            if thumb.GetSize(&mut tw, &mut th).is_ok() && tw >= 64 && th >= 64 {
+                thumb
+            } else {
+                frame
+                    .cast()
+                    .map_err(|e| TiyaError::Decode(format!("WIC source cast error: {e}")))?
+            }
+        } else {
+            frame
+                .cast()
+                .map_err(|e| TiyaError::Decode(format!("WIC source cast error: {e}")))?
+        };
+
+        let scaled = scale_wic_source(factory, &source, max_dim)?;
+        wic_source_to_decoded(factory, &scaled, format)
+    })
+}
+
+/// Extract only the embedded HEIC/AVIF thumbnail for instant viewer preview (~2-5ms).
+#[cfg(windows)]
+pub fn decode_wic_preview_path(
+    path: &std::path::Path,
+    format: ImageFormat,
+) -> Option<DecodedImage> {
+    with_wic_factory(|factory| unsafe {
+        let decoder = open_wic_decoder_from_path(factory, path, format)?;
+        let frame = decoder
+            .GetFrame(0)
+            .map_err(|e| TiyaError::Decode(format!("WIC GetFrame error: {e}")))?;
+        let thumb = frame
+            .GetThumbnail()
+            .or_else(|_| decoder.GetThumbnail())
+            .map_err(|e| TiyaError::Decode(format!("No WIC thumbnail: {e}")))?;
+        let mut tw = 0u32;
+        let mut th = 0u32;
+        thumb
+            .GetSize(&mut tw, &mut th)
+            .map_err(|e| TiyaError::Decode(format!("WIC thumb size error: {e}")))?;
+        if tw == 0 || th == 0 {
+            return Err(TiyaError::Decode("Empty WIC thumbnail".into()));
+        }
+        wic_source_to_decoded(factory, &thumb, format)
+    })
+    .ok()
+}
+
 #[cfg(not(windows))]
 pub fn decode_wic(_bytes: &[u8], format: ImageFormat) -> TiyaResult<DecodedImage> {
     Err(TiyaError::UnsupportedFormat(format!(
         "{} requires Windows WIC codec",
         format.display_name()
     )))
+}
+
+#[cfg(not(windows))]
+pub fn decode_wic_path(_path: &std::path::Path, format: ImageFormat) -> TiyaResult<DecodedImage> {
+    Err(TiyaError::UnsupportedFormat(format!(
+        "{} requires Windows WIC codec",
+        format.display_name()
+    )))
+}
+
+#[cfg(not(windows))]
+pub fn decode_wic_thumbnail_path(
+    _path: &std::path::Path,
+    format: ImageFormat,
+    _max_dim: u32,
+) -> TiyaResult<DecodedImage> {
+    Err(TiyaError::UnsupportedFormat(format!(
+        "{} requires Windows WIC codec",
+        format.display_name()
+    )))
+}
+
+#[cfg(not(windows))]
+pub fn decode_wic_preview_path(
+    _path: &std::path::Path,
+    _format: ImageFormat,
+) -> Option<DecodedImage> {
+    None
 }

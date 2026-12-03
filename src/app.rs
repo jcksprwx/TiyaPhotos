@@ -1,8 +1,8 @@
 use crate::messages::Message;
 use crate::services::updater::{check_for_updates, download_and_launch_update, CURRENT_VERSION};
 use crate::services::{
-    decode_photo_async, default_database_path, discover_folder_images, load_thumbnail_async,
-    preload_paths_async, scan_folder_async, start_folder_watcher,
+    decode_photo_async, decode_preview_async, default_database_path, discover_folder_images,
+    load_thumbnail_async, preload_paths_async, scan_folder_async, start_folder_watcher,
 };
 use crate::settings::{default_settings_path, save_settings_to, UserSettings};
 use crate::state::{AppState, CloseTarget, NavSection, ViewerTransition};
@@ -83,15 +83,7 @@ impl TiyaPhotosApp {
         self.state.viewer_session = ViewerSession::from_items(items, idx);
         self.state.in_viewer = true;
         self.state.viewer_transition = ViewerTransition::Zoom;
-        if let Some(thumb_handle) = self.state.thumbnails.get(&path) {
-            self.state.active_image_handle = Some(thumb_handle.clone());
-            self.state.viewer_open_progress = 0.0;
-            self.state.viewer_open_started = Some(std::time::Instant::now());
-        } else {
-            self.state.active_image_handle = None;
-            self.state.viewer_open_progress = 1.0;
-            self.state.viewer_open_started = None;
-        }
+        self.state.viewer_preview_path = None;
 
         let mark_task = if let Some(db) = self.state.db.clone() {
             let p = path.clone();
@@ -154,18 +146,65 @@ impl TiyaPhotosApp {
         self.state.viewer_error = None;
         self.state.active_anim_frame = 0;
 
+        let mut need_preview = false;
+        if let Some(cached) = self.state.memory_cache.get_decoded(&path) {
+            let fit = ViewportTransform::fit_zoom(cached.dimensions, (1100.0, 700.0));
+            let mut t = ViewportTransform::default();
+            t.zoom = fit;
+            self.state.viewer_session.snap_transform(t);
+            self.state.active_image_handle = Some(iced_image::Handle::from_rgba(
+                cached.dimensions.width,
+                cached.dimensions.height,
+                cached.rgba8.as_ref().clone(),
+            ));
+            self.state.active_image_dimensions = cached.dimensions;
+            self.state.viewer_preview_path = Some(path.clone());
+            self.state.viewer_open_progress = 0.0;
+            self.state.viewer_open_started = Some(std::time::Instant::now());
+            self.state.viewer_last_frame = Some(std::time::Instant::now());
+        } else if let Some(thumb_handle) = self.state.thumbnails.get(&path) {
+            if let Some(&thumb_dims) = self.state.thumbnail_dimensions.get(&path) {
+                let fit = ViewportTransform::fit_zoom(thumb_dims, (1100.0, 700.0));
+                let mut t = ViewportTransform::default();
+                t.zoom = fit;
+                self.state.viewer_session.snap_transform(t);
+                self.state.active_image_dimensions = thumb_dims;
+            }
+            self.state.active_image_handle = Some(thumb_handle.clone());
+            self.state.viewer_preview_path = Some(path.clone());
+            self.state.viewer_open_progress = 0.0;
+            self.state.viewer_open_started = Some(std::time::Instant::now());
+            self.state.viewer_last_frame = Some(std::time::Instant::now());
+        } else {
+            self.state.viewer_preview_path = None;
+            need_preview = true;
+        }
+
         let cache = Arc::clone(&self.state.memory_cache);
         let neighbors = self.state.viewer_session.preload_neighbors();
         let preload_cache = Arc::clone(&self.state.memory_cache);
 
         let decode_task = Task::perform(
-            async move {
-                decode_photo_async(path, cache, cancel)
-                    .await
-                    .map_err(|e| e.to_string())
+            {
+                let p = path.clone();
+                let c = cancel.clone();
+                async move {
+                    decode_photo_async(p, cache, c)
+                        .await
+                        .map_err(|e| e.to_string())
+                }
             },
             Message::PhotoDecoded,
         );
+
+        let preview_task = if need_preview {
+            Task::perform(
+                decode_preview_async(path, cancel),
+                Message::PreviewDecoded,
+            )
+        } else {
+            Task::none()
+        };
 
         let preload_task = Task::perform(
             async move {
@@ -174,7 +213,7 @@ impl TiyaPhotosApp {
             |_| Message::AnimationTick,
         );
 
-        Task::batch([decode_task, preload_task])
+        Task::batch([preview_task, decode_task, preload_task])
     }
 
     fn schedule_visible_thumbnails(&mut self) -> Task<Message> {
@@ -452,6 +491,9 @@ impl TiyaPhotosApp {
                     loaded.thumb.dimensions.height,
                     loaded.thumb.rgba8,
                 );
+                self.state
+                    .thumbnail_dimensions
+                    .insert(loaded.path.clone(), loaded.thumb.dimensions);
                 self.state.thumbnails.insert(loaded.path, handle);
                 self.state.disk_cache_bytes = self.state.disk_cache.total_bytes();
             }
@@ -525,20 +567,42 @@ impl TiyaPhotosApp {
                 return self.open_path(path);
             }
             Message::OpenPhotoPath(None) => {}
-            Message::PhotoDecoded(Ok(loaded)) => {
-                if self.state.viewer_session.current_path() == Some(loaded.path.as_path()) {
-                    let fit = ViewportTransform::fit_zoom(loaded.dimensions, (1100.0, 700.0));
+            Message::PreviewDecoded(Some((path, dims, rgba))) => {
+                if self.state.viewer_session.current_path() == Some(path.as_path())
+                    && self.state.viewer_preview_path.as_ref() != Some(&path)
+                {
+                    let fit = ViewportTransform::fit_zoom(dims, (1100.0, 700.0));
                     let mut t = ViewportTransform::default();
                     t.zoom = fit;
                     self.state.viewer_session.snap_transform(t);
                     self.state.viewer_open_progress = 0.0;
                     self.state.viewer_open_started = Some(std::time::Instant::now());
                     self.state.viewer_last_frame = Some(std::time::Instant::now());
+                    self.state.active_image_handle =
+                        Some(iced_image::Handle::from_rgba(dims.width, dims.height, rgba));
+                    self.state.active_image_dimensions = dims;
+                    self.state.viewer_preview_path = Some(path);
+                }
+            }
+            Message::PreviewDecoded(None) => {}
+            Message::PhotoDecoded(Ok(loaded)) => {
+                if self.state.viewer_session.current_path() == Some(loaded.path.as_path()) {
+                    let fit = ViewportTransform::fit_zoom(loaded.dimensions, (1100.0, 700.0));
+                    let mut t = ViewportTransform::default();
+                    t.zoom = fit;
+                    self.state.viewer_session.snap_transform(t);
+                    if self.state.viewer_preview_path.as_ref() != Some(&loaded.path) {
+                        self.state.viewer_open_progress = 0.0;
+                        self.state.viewer_open_started = Some(std::time::Instant::now());
+                        self.state.viewer_last_frame = Some(std::time::Instant::now());
+                    }
+                    self.state.viewer_preview_path = Some(loaded.path.clone());
                     self.state.active_image_handle = Some(iced_image::Handle::from_rgba(
                         loaded.dimensions.width,
                         loaded.dimensions.height,
-                        loaded.rgba8.clone(),
+                        loaded.rgba8.as_ref().clone(),
                     ));
+                    self.state.active_image_dimensions = loaded.dimensions;
                     self.state.active_photo = Some(loaded);
                     self.state.viewer_error = None;
                     return self.schedule_filmstrip_thumbnails();

@@ -19,7 +19,7 @@ pub struct LoadedPhoto {
     pub path: PathBuf,
     pub dimensions: Dimensions,
     pub format: ImageFormat,
-    pub rgba8: Vec<u8>,
+    pub rgba8: Arc<Vec<u8>>,
     pub frames: Vec<AnimationFrame>,
     pub metadata: PhotoMetadata,
 }
@@ -163,6 +163,29 @@ pub async fn load_thumbnail_async(
     .flatten()
 }
 
+/// Extract an embedded fast preview (e.g., HEIC/AVIF thumbnail) asynchronously.
+pub async fn decode_preview_async(
+    path: PathBuf,
+    cancel: CancellationToken,
+) -> Option<(PathBuf, Dimensions, Vec<u8>)> {
+    if cancel.is_cancelled() {
+        return None;
+    }
+    tokio::task::spawn_blocking(move || {
+        if cancel.is_cancelled() {
+            return None;
+        }
+        let preview = tiya_image::decode_embedded_preview(&path)?;
+        if cancel.is_cancelled() {
+            return None;
+        }
+        Some((path, preview.dimensions, preview.rgba8))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 /// Decode an image asynchronously on a blocking worker, respecting `cancel` and `cache`.
 pub async fn decode_photo_async(
     path: PathBuf,
@@ -178,19 +201,39 @@ pub async fn decode_photo_async(
             return Err(TiyaError::Cancelled);
         }
 
+        if let Some(cached) = cache.get_decoded(&path) {
+            let metadata = extract_from_path(&path, Some(cached.format), Some(cached.dimensions));
+            return Ok(LoadedPhoto {
+                path,
+                dimensions: cached.dimensions,
+                format: cached.format,
+                rgba8: cached.rgba8,
+                frames: Vec::new(),
+                metadata,
+            });
+        }
+
         let decoded = decode_path(&path)?;
         if cancel.is_cancelled() {
             return Err(TiyaError::Cancelled);
         }
 
-        cache.insert(path.clone(), decoded.rgba8.clone());
+        let rgba8 = Arc::new(decoded.rgba8);
+        if decoded.frames.is_empty() {
+            cache.insert_decoded(
+                path.clone(),
+                decoded.dimensions,
+                decoded.format,
+                Arc::clone(&rgba8),
+            );
+        }
         let metadata = extract_from_path(&path, Some(decoded.format), Some(decoded.dimensions));
 
         Ok(LoadedPhoto {
             path,
             dimensions: decoded.dimensions,
             format: decoded.format,
-            rgba8: decoded.rgba8,
+            rgba8,
             frames: decoded.frames,
             metadata,
         })
@@ -201,18 +244,26 @@ pub async fn decode_photo_async(
     Ok(result)
 }
 
-/// Preload adjacent images into `MemoryImageCache` in the background.
+/// Preload adjacent images into `MemoryImageCache` concurrently in the background.
 pub async fn preload_paths_async(paths: Vec<PathBuf>, cache: Arc<MemoryImageCache>) {
+    let mut set = tokio::task::JoinSet::new();
     for path in paths {
-        if cache.get(&path).is_some() {
+        if cache.get_decoded(&path).is_some() {
             continue;
         }
         let c = Arc::clone(&cache);
-        let _ = tokio::task::spawn_blocking(move || {
+        set.spawn_blocking(move || {
             if let Ok(decoded) = decode_path(&path) {
-                c.insert(path, decoded.rgba8);
+                if decoded.frames.is_empty() {
+                    c.insert_decoded(
+                        path,
+                        decoded.dimensions,
+                        decoded.format,
+                        Arc::new(decoded.rgba8),
+                    );
+                }
             }
-        })
-        .await;
+        });
     }
+    while set.join_next().await.is_some() {}
 }

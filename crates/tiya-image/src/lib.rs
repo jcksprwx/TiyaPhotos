@@ -65,8 +65,32 @@ pub fn probe_format(path: &Path) -> Option<ImageFormat> {
 
 /// Decode an image file from disk using magic-byte probing and modular decoders.
 pub fn decode_path(path: &Path) -> TiyaResult<DecodedImage> {
+    if let Some(format) = probe_format(path).filter(|f| matches!(f, ImageFormat::Heic | ImageFormat::Avif)) {
+        if is_format_supported(format) {
+            return decoders::decode_wic_path(path, format);
+        }
+    }
     let bytes = std::fs::read(path)?;
     decode_bytes(&bytes, Some(path))
+}
+
+/// Decode a thumbnail-sized image from disk (uses embedded WIC thumbnail/scaler for HEIC/AVIF).
+pub fn decode_thumbnail(path: &Path, max_dim: u32) -> TiyaResult<DecodedImage> {
+    if let Some(format) = probe_format(path).filter(|f| matches!(f, ImageFormat::Heic | ImageFormat::Avif)) {
+        if is_format_supported(format) {
+            return decoders::decode_wic_thumbnail_path(path, format, max_dim);
+        }
+    }
+    decode_path(path)
+}
+
+/// Extract an embedded fast preview (e.g., HEIC/AVIF thumbnail) if available in the container.
+pub fn decode_embedded_preview(path: &Path) -> Option<DecodedImage> {
+    let format = probe_format(path)?;
+    if matches!(format, ImageFormat::Heic | ImageFormat::Avif) && is_format_supported(format) {
+        return decoders::decode_wic_preview_path(path, format);
+    }
+    None
 }
 
 /// Decode an image from in-memory bytes with optional path hint.

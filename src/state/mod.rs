@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tiya_cache::{DiskThumbnailCache, MemoryImageCache};
-use tiya_core::CancellationToken;
+use tiya_core::{CancellationToken, Dimensions};
 use tiya_database::{AlbumRecord, Database};
 use tiya_editor::EditHistory;
 use tiya_gallery::{GalleryItem, SelectionState, SortBy, SortOrder};
@@ -86,6 +86,7 @@ pub struct AppState {
     pub is_scanning: bool,
     pub selection: SelectionState,
     pub thumbnails: HashMap<PathBuf, iced_image::Handle>,
+    pub thumbnail_dimensions: HashMap<PathBuf, Dimensions>,
     pub pending_thumbnails: HashSet<PathBuf>,
     pub gallery_scroll_y: f32,
     pub disk_cache: Arc<DiskThumbnailCache>,
@@ -107,6 +108,8 @@ pub struct AppState {
     pub viewer_session: ViewerSession,
     pub active_photo: Option<LoadedPhoto>,
     pub active_image_handle: Option<iced_image::Handle>,
+    pub active_image_dimensions: Dimensions,
+    pub viewer_preview_path: Option<PathBuf>,
     pub viewer_backdrop_handle: Option<iced_image::Handle>,
     pub active_anim_frame: usize,
     pub viewer_open_progress: f32,
@@ -150,6 +153,7 @@ impl Default for AppState {
             is_scanning: false,
             selection: SelectionState::default(),
             thumbnails: HashMap::new(),
+            thumbnail_dimensions: HashMap::new(),
             pending_thumbnails: HashSet::new(),
             gallery_scroll_y: 0.0,
             disk_cache,
@@ -168,6 +172,8 @@ impl Default for AppState {
             viewer_session: ViewerSession::default(),
             active_photo: None,
             active_image_handle: None,
+            active_image_dimensions: Dimensions::new(1, 1),
+            viewer_preview_path: None,
             viewer_backdrop_handle: None,
             active_anim_frame: 0,
             viewer_open_progress: 1.0,

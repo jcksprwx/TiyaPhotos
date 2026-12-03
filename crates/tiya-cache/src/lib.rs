@@ -6,7 +6,16 @@ use parking_lot::Mutex;
 use std::io::Cursor;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use tiya_core::{Dimensions, TiyaError, TiyaResult};
+use std::sync::Arc;
+use tiya_core::{Dimensions, ImageFormat, TiyaError, TiyaResult};
+
+/// Cached full-resolution decoded image entry.
+#[derive(Debug, Clone)]
+pub struct CachedDecodedImage {
+    pub dimensions: Dimensions,
+    pub format: ImageFormat,
+    pub rgba8: Arc<Vec<u8>>,
+}
 
 /// Byte-budgeted in-memory LRU cache for decoded images and thumbnails.
 pub struct MemoryImageCache {
@@ -15,7 +24,7 @@ pub struct MemoryImageCache {
 }
 
 struct CacheInner {
-    entries: LruCache<PathBuf, Vec<u8>>,
+    entries: LruCache<PathBuf, CachedDecodedImage>,
     current_bytes: usize,
 }
 
@@ -32,26 +41,48 @@ impl MemoryImageCache {
     }
 
     pub fn insert(&self, key: PathBuf, data: Vec<u8>) {
-        let size = data.len();
+        self.insert_decoded(key, Dimensions::new(0, 0), ImageFormat::Png, Arc::new(data));
+    }
+
+    pub fn insert_decoded(
+        &self,
+        key: PathBuf,
+        dimensions: Dimensions,
+        format: ImageFormat,
+        rgba8: Arc<Vec<u8>>,
+    ) {
+        let size = rgba8.len();
         if size > self.max_bytes {
             return;
         }
         let mut inner = self.inner.lock();
         if let Some(prev) = inner.entries.pop(&key) {
-            inner.current_bytes = inner.current_bytes.saturating_sub(prev.len());
+            inner.current_bytes = inner.current_bytes.saturating_sub(prev.rgba8.len());
         }
         while inner.current_bytes + size > self.max_bytes {
             if let Some((_, evicted)) = inner.entries.pop_lru() {
-                inner.current_bytes = inner.current_bytes.saturating_sub(evicted.len());
+                inner.current_bytes = inner.current_bytes.saturating_sub(evicted.rgba8.len());
             } else {
                 break;
             }
         }
         inner.current_bytes += size;
-        inner.entries.put(key, data);
+        inner.entries.put(
+            key,
+            CachedDecodedImage {
+                dimensions,
+                format,
+                rgba8,
+            },
+        );
     }
 
     pub fn get(&self, key: &Path) -> Option<Vec<u8>> {
+        let mut inner = self.inner.lock();
+        inner.entries.get(key).map(|e| e.rgba8.as_ref().clone())
+    }
+
+    pub fn get_decoded(&self, key: &Path) -> Option<CachedDecodedImage> {
         let mut inner = self.inner.lock();
         inner.entries.get(key).cloned()
     }
@@ -186,20 +217,27 @@ pub fn get_or_generate_thumbnail(
         }
     }
 
-    let decoded = tiya_image::decode_path(source_path)?;
+    let decoded = tiya_image::decode_thumbnail(source_path, max_dim)?;
     let src_w = decoded.dimensions.width.max(1);
     let src_h = decoded.dimensions.height.max(1);
-    let img = ImageBuffer::<Rgba<u8>, _>::from_raw(src_w, src_h, decoded.rgba8)
-        .ok_or_else(|| TiyaError::Decode("Invalid decoded RGBA buffer".into()))?;
+    let thumb = if src_w <= max_dim.max(32) && src_h <= max_dim.max(32) {
+        ThumbnailData {
+            dimensions: Dimensions::new(src_w, src_h),
+            rgba8: decoded.rgba8,
+        }
+    } else {
+        let img = ImageBuffer::<Rgba<u8>, _>::from_raw(src_w, src_h, decoded.rgba8)
+            .ok_or_else(|| TiyaError::Decode("Invalid decoded RGBA buffer".into()))?;
 
-    let dyn_img = image::DynamicImage::ImageRgba8(img);
-    let resized = dyn_img.resize(max_dim.max(32), max_dim.max(32), FilterType::Triangle);
-    let rgba = resized.to_rgba8();
-    let (tw, th) = rgba.dimensions();
+        let dyn_img = image::DynamicImage::ImageRgba8(img);
+        let resized = dyn_img.resize(max_dim.max(32), max_dim.max(32), FilterType::Triangle);
+        let rgba = resized.to_rgba8();
+        let (tw, th) = rgba.dimensions();
 
-    let thumb = ThumbnailData {
-        dimensions: Dimensions::new(tw, th),
-        rgba8: rgba.into_raw(),
+        ThumbnailData {
+            dimensions: Dimensions::new(tw, th),
+            rgba8: rgba.into_raw(),
+        }
     };
 
     if let Some(cache) = disk_cache {

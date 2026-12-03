@@ -248,11 +248,7 @@ pub fn render_viewer(state: &AppState, tokens: TiyaTokens) -> Element<'_, Messag
         .center_y(Length::Fill)
         .into()
     } else {
-        let dims = state
-            .active_photo
-            .as_ref()
-            .map(|p| p.dimensions)
-            .unwrap_or(Dimensions::new(1, 1));
+        let dims = state.active_image_dimensions;
         Canvas::new(PhotoCanvas {
             handle: state.active_image_handle.as_ref(),
             backdrop_handle: state.viewer_backdrop_handle.as_ref(),
