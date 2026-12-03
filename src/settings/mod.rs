@@ -20,7 +20,7 @@ pub struct UserSettings {
 impl Default for UserSettings {
     fn default() -> Self {
         Self {
-            theme_mode: ThemeMode::Dark,
+            theme_mode: ThemeMode::System,
             accent_color: AccentColor::Indigo,
             thumbnail_size_px: 180,
             cache_max_mb: 1024,
