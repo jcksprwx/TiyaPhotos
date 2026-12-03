@@ -13,13 +13,7 @@ pub fn render_sidebar(state: &AppState, tokens: TiyaTokens) -> Element<'_, Messa
             .width(Length::Fixed(36.0))
             .height(Length::Fixed(36.0))
             .content_fit(ContentFit::Contain),
-        column![
-            text("Tiya Photos").size(16),
-            text("by Rituraj")
-                .size(11)
-                .color(tokens.text_secondary),
-        ]
-        .spacing(1),
+        text("Tiya Photos").size(16),
     ]
     .spacing(10)
     .align_y(Alignment::Center);
