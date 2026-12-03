@@ -1,5 +1,7 @@
+use image::codecs::ico::{IcoEncoder, IcoFrame};
 use image::{imageops::FilterType, GenericImageView, ImageBuffer, Rgba};
 use std::collections::VecDeque;
+use std::fs::File;
 use std::path::Path;
 
 fn main() {
@@ -65,7 +67,7 @@ fn main() {
         }
     }
 
-    // 3. Tightly crop to non-transparent bounding box with 2% padding
+    // 3. Tightly crop to non-transparent bounding box
     let mut min_x = w;
     let mut min_y = h;
     let mut max_x = 0;
@@ -92,12 +94,24 @@ fn main() {
         .expect("save tiya-logo.png");
     println!("Generated {}", logo_out.display());
 
-    // 5. Export 256x256 transparent ICO for Windows exe & installer
-    let icon_256 = cropped.resize_exact(256, 256, FilterType::Lanczos3);
+    // 5. Export multi-size ICO (16, 24, 32, 48, 64, 256) for all Windows Explorer zoom levels
     let icon_out = Path::new("assets/icons/tiya-icon.ico");
-    let icon_buf: ImageBuffer<Rgba<u8>, Vec<u8>> = icon_256.to_rgba8();
-    image::DynamicImage::ImageRgba8(icon_buf)
-        .save_with_format(icon_out, image::ImageFormat::Ico)
-        .expect("save tiya-icon.ico");
-    println!("Generated {}", icon_out.display());
+    let mut frames = Vec::new();
+    for size in [16u32, 24, 32, 48, 64, 256] {
+        let resized = cropped.resize_exact(size, size, FilterType::Lanczos3);
+        let buf: ImageBuffer<Rgba<u8>, Vec<u8>> = resized.to_rgba8();
+        let frame = IcoFrame::as_png(
+            buf.as_raw(),
+            size,
+            size,
+            image::ExtendedColorType::Rgba8,
+        )
+        .expect("encode ico frame");
+        frames.push(frame);
+    }
+    let file = File::create(icon_out).expect("create tiya-icon.ico");
+    IcoEncoder::new(file)
+        .encode_images(&frames)
+        .expect("write multi-size ico");
+    println!("Generated multi-size {}", icon_out.display());
 }
