@@ -7,7 +7,7 @@ use iced::border::Radius;
 use iced::mouse;
 use iced::widget::canvas::{self, Canvas, Event, Frame, Geometry};
 use iced::widget::{
-    button, column, container, image as iced_image, row, rule, stack, text, tooltip, Space,
+    button, column, container, image as iced_image, row, rule, stack, svg, text, tooltip, Space,
 };
 use iced::{
     Alignment, Background, Border, Color, Element, Length, Point, Rectangle, Renderer, Shadow,
@@ -272,16 +272,37 @@ impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
     }
 }
 
+const ICON_PREV: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#F1F5F9" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>"##;
+const ICON_NEXT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#F1F5F9" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>"##;
+const ICON_ROT_L: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#F1F5F9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>"##;
+const ICON_ROT_R: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#F1F5F9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>"##;
+const ICON_FLIP: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#F1F5F9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M8 7l-5 5 5 5V7z"/><path d="M16 7l5 5-5 5V7z"/></svg>"##;
+const ICON_CLOSE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#F1F5F9" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18"/><path d="M6 6l12 12"/></svg>"##;
+
 fn hud_btn<'a>(
     label: &'a str,
+    icon_svg: Option<&'static [u8]>,
     detail: &'a str,
     active: bool,
     is_danger: bool,
     tokens: TiyaTokens,
     msg: Message,
 ) -> Element<'a, Message> {
-    let btn = button(text(label).size(12))
-        .padding([7, 11])
+    let content: Element<'a, Message> = if let Some(bytes) = icon_svg {
+        container(
+            svg(svg::Handle::from_memory(bytes))
+                .width(Length::Fixed(16.0))
+                .height(Length::Fixed(16.0)),
+        )
+        .center_x(Length::Shrink)
+        .center_y(Length::Shrink)
+        .into()
+    } else {
+        text(label).size(12).into()
+    };
+
+    let btn = button(content)
+        .padding(if icon_svg.is_some() { [7, 10] } else { [7, 11] })
         .style(move |_t, status| {
             let (bg, border_color, text_color, shadow) = if active {
                 (
@@ -464,11 +485,12 @@ pub fn render_viewer(state: &AppState, tokens: TiyaTokens) -> Element<'_, Messag
     // Floating Picasa-style bottom pill toolbar
     let pill_bar = container(
         row![
-            hud_btn("<", "Previous Photo (←)", false, false, tokens, Message::ViewerPrev),
-            hud_btn(">", "Next Photo (→)", false, false, tokens, Message::ViewerNext),
+            hud_btn("<", Some(ICON_PREV), "Previous Photo (←)", false, false, tokens, Message::ViewerPrev),
+            hud_btn(">", Some(ICON_NEXT), "Next Photo (→)", false, false, tokens, Message::ViewerNext),
             hud_divider(),
             hud_btn(
                 "Fit",
+                None,
                 "Fit to Window (F)",
                 session.fit_to_window,
                 false,
@@ -477,6 +499,7 @@ pub fn render_viewer(state: &AppState, tokens: TiyaTokens) -> Element<'_, Messag
             ),
             hud_btn(
                 "1:1",
+                None,
                 "Actual Size 100% (A)",
                 is_actual_size,
                 false,
@@ -484,10 +507,11 @@ pub fn render_viewer(state: &AppState, tokens: TiyaTokens) -> Element<'_, Messag
                 Message::ViewerActualSize
             ),
             hud_divider(),
-            hud_btn("Rot L", "Rotate Left 90° (L)", false, false, tokens, Message::ViewerRotateLeft),
-            hud_btn("Rot R", "Rotate Right 90° (R)", false, false, tokens, Message::ViewerRotateRight),
+            hud_btn("Rot L", Some(ICON_ROT_L), "Rotate Left 90° (L)", false, false, tokens, Message::ViewerRotateLeft),
+            hud_btn("Rot R", Some(ICON_ROT_R), "Rotate Right 90° (R)", false, false, tokens, Message::ViewerRotateRight),
             hud_btn(
                 "Flip",
+                Some(ICON_FLIP),
                 "Flip Horizontal (H)",
                 session.transform.flip_horizontal,
                 false,
@@ -497,6 +521,7 @@ pub fn render_viewer(state: &AppState, tokens: TiyaTokens) -> Element<'_, Messag
             hud_divider(),
             hud_btn(
                 if session.slideshow_active { "Pause" } else { "Play" },
+                None,
                 if session.slideshow_active {
                     "Pause Slideshow (Space)"
                 } else {
@@ -509,16 +534,17 @@ pub fn render_viewer(state: &AppState, tokens: TiyaTokens) -> Element<'_, Messag
             ),
             hud_btn(
                 "Info",
+                None,
                 "EXIF & Camera Inspector (I)",
                 state.show_info_panel,
                 false,
                 tokens,
                 Message::ViewerToggleInfo
             ),
-            hud_btn("Edit", "Open Photo Studio Editor", false, false, tokens, Message::EnterEditor),
-            hud_btn("Library", "Back to Photo Library (Esc)", false, false, tokens, Message::ExitViewer),
+            hud_btn("Edit", None, "Open Photo Studio Editor", false, false, tokens, Message::EnterEditor),
+            hud_btn("Library", None, "Back to Photo Library (Esc)", false, false, tokens, Message::ExitViewer),
             hud_divider(),
-            hud_btn("✕", "Close Tiya Photos", false, true, tokens, Message::WindowClose),
+            hud_btn("✕", Some(ICON_CLOSE), "Close Tiya Photos", false, true, tokens, Message::WindowClose),
         ]
         .spacing(3)
         .align_y(Alignment::Center),
