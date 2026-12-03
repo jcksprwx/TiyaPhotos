@@ -82,10 +82,14 @@ impl TiyaPhotosApp {
         let idx = items.iter().position(|p| p == &path).unwrap_or(0);
         self.state.viewer_session = ViewerSession::from_items(items, idx);
         self.state.in_viewer = true;
-        self.state.viewer_open_progress = 0.0;
-        self.state.viewer_open_started = Some(std::time::Instant::now());
         if let Some(thumb_handle) = self.state.thumbnails.get(&path) {
             self.state.active_image_handle = Some(thumb_handle.clone());
+            self.state.viewer_open_progress = 0.0;
+            self.state.viewer_open_started = Some(std::time::Instant::now());
+        } else {
+            self.state.active_image_handle = None;
+            self.state.viewer_open_progress = 1.0;
+            self.state.viewer_open_started = None;
         }
 
         let mark_task = if let Some(db) = self.state.db.clone() {
@@ -101,19 +105,18 @@ impl TiyaPhotosApp {
             Task::none()
         };
 
-        let filmstrip_thumbs = self.schedule_filmstrip_thumbnails();
         let fit_win = if self.state.viewer_backdrop_handle.is_none() {
             window::oldest().and_then(|id| window::raw_id::<Message>(id).map(Message::ApplyBackdrop))
         } else {
             Task::none()
         };
-        Task::batch([self.load_current_viewer_photo(), mark_task, filmstrip_thumbs, fit_win])
+        Task::batch([self.load_current_viewer_photo(), mark_task, fit_win])
     }
 
     fn schedule_filmstrip_thumbnails(&mut self) -> Task<Message> {
         let session = &self.state.viewer_session;
-        let start = session.current_index.saturating_sub(6);
-        let end = (session.current_index + 7).min(session.items.len());
+        let start = session.current_index.saturating_sub(4);
+        let end = (session.current_index + 5).min(session.items.len());
         let mut tasks = Vec::new();
         for idx in start..end {
             let path = &session.items[idx];
@@ -129,6 +132,9 @@ impl TiyaPhotosApp {
                 async move { load_thumbnail_async(p, 0, 128, cache).await },
                 Message::ThumbnailLoaded,
             ));
+            if tasks.len() >= 4 {
+                break;
+            }
         }
         Task::batch(tasks)
     }
@@ -167,9 +173,7 @@ impl TiyaPhotosApp {
             |_| Message::AnimationTick,
         );
 
-        let filmstrip_task = self.schedule_filmstrip_thumbnails();
-
-        Task::batch([decode_task, preload_task, filmstrip_task])
+        Task::batch([decode_task, preload_task])
     }
 
     fn schedule_visible_thumbnails(&mut self) -> Task<Message> {
@@ -536,6 +540,7 @@ impl TiyaPhotosApp {
                     ));
                     self.state.active_photo = Some(loaded);
                     self.state.viewer_error = None;
+                    return self.schedule_filmstrip_thumbnails();
                 }
             }
             Message::PhotoDecoded(Err(err)) => {
