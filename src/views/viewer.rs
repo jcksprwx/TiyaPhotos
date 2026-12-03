@@ -147,7 +147,7 @@ impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
 
         if let Some(handle) = self.handle {
             let eased = ease_out_cubic(self.open_progress);
-            let anim_scale = 0.85 + 0.15 * eased;
+            let anim_scale = 0.80 + 0.20 * eased;
             let slide_y = (1.0 - eased) * 18.0;
             let w = self.dimensions.width.max(1) as f32 * self.transform.zoom * anim_scale;
             let h = self.dimensions.height.max(1) as f32 * self.transform.zoom * anim_scale;

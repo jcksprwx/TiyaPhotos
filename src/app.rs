@@ -5,7 +5,7 @@ use crate::services::{
     preload_paths_async, scan_folder_async, start_folder_watcher,
 };
 use crate::settings::{default_settings_path, save_settings_to, UserSettings};
-use crate::state::{AppState, NavSection};
+use crate::state::{AppState, CloseTarget, NavSection};
 use chrono::Utc;
 use iced::keyboard;
 use iced::widget::image as iced_image;
@@ -549,8 +549,14 @@ impl TiyaPhotosApp {
                 }
             }
             Message::ExitViewer => {
-                self.state.in_viewer = false;
                 self.state.viewer_session.slideshow_active = false;
+                if self.state.in_viewer && self.state.active_image_handle.is_some() {
+                    self.state.closing_target = Some(CloseTarget::ExitToLibrary);
+                    self.state.closing_started = Some(std::time::Instant::now());
+                    self.state.viewer_open_started = None;
+                } else {
+                    self.state.in_viewer = false;
+                }
             }
             Message::ViewerNext | Message::SlideshowTick => {
                 if self.state.in_viewer {
@@ -814,6 +820,12 @@ impl TiyaPhotosApp {
                 return window::oldest().and_then(window::toggle_maximize);
             }
             Message::WindowClose => {
+                if self.state.closing_target.is_none() {
+                    self.state.closing_target = Some(CloseTarget::CloseWindow);
+                    self.state.closing_started = Some(std::time::Instant::now());
+                    self.state.viewer_open_started = None;
+                    return Task::none();
+                }
                 return window::oldest().and_then(window::close);
             }
             Message::ApplyBackdrop(raw_hwnd) => {
@@ -845,6 +857,36 @@ impl TiyaPhotosApp {
                     .unwrap_or(1.0 / 60.0);
                 self.state.viewer_last_frame = Some(now);
 
+                if let Some(app_started) = self.state.app_open_started {
+                    let elapsed = now.duration_since(app_started).as_secs_f32();
+                    self.state.app_open_progress = (elapsed / 0.22).min(1.0);
+                    if self.state.app_open_progress >= 1.0 {
+                        self.state.app_open_started = None;
+                    }
+                }
+
+                if let Some(close_started) = self.state.closing_started {
+                    let elapsed = now.duration_since(close_started).as_secs_f32();
+                    let t = (elapsed / 0.16).min(1.0);
+                    self.state.viewer_open_progress = 1.0 - t;
+                    self.state.app_open_progress = 1.0 - t;
+                    if t >= 1.0 {
+                        self.state.closing_started = None;
+                        match self.state.closing_target.take() {
+                            Some(CloseTarget::ExitToLibrary) => {
+                                self.state.in_viewer = false;
+                                self.state.viewer_open_progress = 1.0;
+                                self.state.app_open_progress = 1.0;
+                            }
+                            Some(CloseTarget::CloseWindow) => {
+                                return window::oldest().and_then(window::close);
+                            }
+                            None => {}
+                        }
+                    }
+                    return Task::none();
+                }
+
                 if !self.state.viewer_session.is_settled() {
                     self.state.viewer_session.step_smooth(dt);
                 }
@@ -860,6 +902,7 @@ impl TiyaPhotosApp {
                 }
 
                 if self.state.viewer_open_progress >= 1.0
+                    && self.state.app_open_progress >= 1.0
                     && self.state.viewer_session.is_settled()
                 {
                     self.state.viewer_last_frame = None;
@@ -915,17 +958,23 @@ impl TiyaPhotosApp {
     pub fn subscription(&self) -> Subscription<Message> {
         let mut subs = vec![
             window::open_events().map(Message::WindowOpened),
+            window::close_requests().map(|_| Message::WindowClose),
             window::events().filter_map(|(_id, event)| match event {
                 window::Event::FileDropped(path) => Some(Message::FileDropped(path)),
                 _ => None,
             }),
         ];
 
-        if self.state.in_viewer {
-            if self.state.viewer_open_progress < 1.0 || !self.state.viewer_session.is_settled() {
-                subs.push(window::frames().map(Message::ViewerFrameTick));
-            }
+        if self.state.app_open_progress < 1.0
+            || self.state.closing_started.is_some()
+            || (self.state.in_viewer
+                && (self.state.viewer_open_progress < 1.0
+                    || !self.state.viewer_session.is_settled()))
+        {
+            subs.push(window::frames().map(Message::ViewerFrameTick));
+        }
 
+        if self.state.in_viewer {
             subs.push(keyboard::listen().filter_map(|event| match event {
                 keyboard::Event::KeyPressed { key, modifiers, .. } => {
                     crate::shortcuts::handle_key_pressed(key, modifiers)
