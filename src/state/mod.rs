@@ -1,6 +1,6 @@
 use crate::services::updater::UpdateInfo;
 use crate::services::{default_disk_cache_dir, LoadedPhoto};
-use crate::settings::UserSettings;
+use crate::settings::{default_settings_path, load_settings_from, UserSettings};
 use iced::widget::image as iced_image;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -106,6 +106,9 @@ pub struct AppState {
 
 impl Default for AppState {
     fn default() -> Self {
+        #[cfg(not(test))]
+        let settings = load_settings_from(&default_settings_path());
+        #[cfg(test)]
         let settings = UserSettings::default();
         let cache_bytes = (settings.cache_max_mb as usize).saturating_mul(1024 * 1024);
         let disk_cache = Arc::new(DiskThumbnailCache::new(default_disk_cache_dir()));

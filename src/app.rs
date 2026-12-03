@@ -4,7 +4,7 @@ use crate::services::{
     decode_photo_async, default_database_path, discover_folder_images, load_thumbnail_async,
     preload_paths_async, scan_folder_async, start_folder_watcher,
 };
-use crate::settings::UserSettings;
+use crate::settings::{default_settings_path, save_settings_to, UserSettings};
 use crate::state::{AppState, NavSection};
 use chrono::Utc;
 use iced::keyboard;
@@ -61,6 +61,8 @@ impl TiyaPhotosApp {
     }
 
     fn persist_settings(&self) -> Task<Message> {
+        #[cfg(not(test))]
+        save_settings_to(&default_settings_path(), &self.state.settings);
         let Some(db) = self.state.db.clone() else {
             return Task::none();
         };
@@ -256,8 +258,11 @@ impl TiyaPhotosApp {
                 }
                 self.state.albums = albums;
                 if let Some(json) = settings_json {
-                    if let Ok(parsed) = serde_json::from_str::<UserSettings>(&json) {
-                        self.state.settings = parsed;
+                    if !default_settings_path().exists() {
+                        if let Ok(parsed) = serde_json::from_str::<UserSettings>(&json) {
+                            self.state.settings = parsed;
+                            save_settings_to(&default_settings_path(), &self.state.settings);
+                        }
                     }
                 }
                 return self.schedule_visible_thumbnails();
