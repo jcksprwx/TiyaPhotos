@@ -1,3 +1,20 @@
+// Animated loading screen
+const pageLoader = document.getElementById("pageLoader");
+if (pageLoader) {
+  const loaderStart = performance.now();
+  const hideLoader = () => {
+    const elapsed = performance.now() - loaderStart;
+    const wait = Math.max(0, 550 - elapsed);
+    setTimeout(() => pageLoader.classList.add("is-hidden"), wait);
+  };
+  if (document.readyState === "complete") {
+    hideLoader();
+  } else {
+    window.addEventListener("load", hideLoader, { once: true });
+    setTimeout(hideLoader, 2400);
+  }
+}
+
 // Cursor ambient glow
 const cursorGlow = document.getElementById("cursorGlow");
 window.addEventListener("pointermove", (e) => {
