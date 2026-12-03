@@ -17,12 +17,27 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, Default)]
 pub struct LaunchArgs {
     pub initial_path: Option<PathBuf>,
+    pub register_only: bool,
+    pub unregister_only: bool,
 }
 
 impl LaunchArgs {
     pub fn from_env() -> Self {
-        let initial_path = std::env::args_os().nth(1).map(PathBuf::from);
-        Self { initial_path }
+        let arg = std::env::args_os().nth(1);
+        match arg.as_deref().and_then(|s| s.to_str()) {
+            Some("--register") => Self {
+                register_only: true,
+                ..Default::default()
+            },
+            Some("--unregister") => Self {
+                unregister_only: true,
+                ..Default::default()
+            },
+            _ => Self {
+                initial_path: arg.map(PathBuf::from),
+                ..Default::default()
+            },
+        }
     }
 }
 
@@ -46,6 +61,9 @@ mod tests {
         );
         assert!(REGISTERED_EXTENSIONS.contains(&".arw"));
         assert!(REGISTERED_EXTENSIONS.contains(&".jpg"));
+        assert!(REGISTERED_EXTENSIONS.contains(&".heic"));
+        assert!(REGISTERED_EXTENSIONS.contains(&".heif"));
+        assert!(REGISTERED_EXTENSIONS.contains(&".avif"));
     }
 
     #[test]

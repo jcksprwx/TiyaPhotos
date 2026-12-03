@@ -9,8 +9,8 @@ pub const PUBLISHER: &str = "Tiya Software";
 
 /// Image extensions registered by Tiya Photos.
 pub const REGISTERED_EXTENSIONS: &[&str] = &[
-    ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".svg", ".ico", ".psd",
-    ".dds", ".arw", ".cr2", ".cr3", ".nef", ".raf", ".dng",
+    ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".heic", ".heif", ".avif",
+    ".svg", ".ico", ".psd", ".dds", ".arw", ".cr2", ".cr3", ".nef", ".raf", ".dng",
 ];
 
 /// Format the command string used by Windows Shell Open / Open With.
@@ -98,7 +98,13 @@ mod win_impl {
             &cmd,
         )?;
 
-        // 2. OpenWithProgids + Default Apps Capabilities
+        // 2. Applications\TiyaPhotos.exe (ensures clean "Tiya Photos" name & Open With on HEIC/HEIF/AVIF)
+        let app_key = "Software\\Classes\\Applications\\TiyaPhotos.exe";
+        set_hkcu_sz(app_key, Some("FriendlyAppName"), APP_NAME)?;
+        set_hkcu_sz(&format!("{app_key}\\DefaultIcon"), None, &icon)?;
+        set_hkcu_sz(&format!("{app_key}\\shell\\open\\command"), None, &cmd)?;
+
+        // 3. OpenWithProgids + SupportedTypes + Default Apps Capabilities
         let cap_base = format!("Software\\{PUBLISHER}\\{APP_NAME}\\Capabilities");
         set_hkcu_sz(&cap_base, Some("ApplicationName"), APP_NAME)?;
         set_hkcu_sz(
@@ -113,6 +119,7 @@ mod win_impl {
                 Some(PROG_ID),
                 "",
             )?;
+            set_hkcu_sz(&format!("{app_key}\\SupportedTypes"), Some(ext), "")?;
             set_hkcu_sz(&format!("{cap_base}\\FileAssociations"), Some(ext), PROG_ID)?;
         }
 

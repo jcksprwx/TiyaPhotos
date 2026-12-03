@@ -23,6 +23,16 @@ fn main() -> iced::Result {
         .init();
 
     let launch_args = tiya_windows::LaunchArgs::from_env();
+    if launch_args.register_only {
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = tiya_windows::register_file_associations(&exe);
+        }
+        return Ok(());
+    }
+    if launch_args.unregister_only {
+        let _ = tiya_windows::unregister_file_associations();
+        return Ok(());
+    }
     tracing::info!(?launch_args, "Starting Tiya Photos");
 
     let window_icon = iced::window::icon::from_file_data(ICON_BYTES, None).ok();
