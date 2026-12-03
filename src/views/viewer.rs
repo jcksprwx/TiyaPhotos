@@ -24,11 +24,13 @@ pub struct CanvasInteraction {
 
 struct PhotoCanvas<'a> {
     handle: Option<&'a iced_image::Handle>,
+    prev_snapshot: Option<&'a (iced_image::Handle, Dimensions, bool)>,
     backdrop_handle: Option<&'a iced_image::Handle>,
     dimensions: Dimensions,
     transform: ViewportTransform,
     background: ViewerBackground,
     open_progress: f32,
+    app_open_progress: f32,
     transition: ViewerTransition,
     fit_to_window: bool,
     is_preview: bool,
@@ -153,16 +155,69 @@ impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
             }
         }
 
+        let eased = ease_out_cubic(self.open_progress);
+
+        // Draw outgoing photo during Next/Prev slide for a smooth cross-slide dissolve
+        if let Some((prev_handle, prev_dims, prev_fit)) = self.prev_snapshot {
+            if self.open_progress < 1.0
+                && matches!(
+                    self.transition,
+                    ViewerTransition::SlideNext | ViewerTransition::SlidePrev
+                )
+            {
+                let out_alpha = (1.0 - eased).clamp(0.0, 1.0);
+                if out_alpha > 0.01 {
+                    let out_dir = match self.transition {
+                        ViewerTransition::SlideNext => -1.0,
+                        ViewerTransition::SlidePrev => 1.0,
+                        ViewerTransition::Zoom => 0.0,
+                    };
+                    let out_slide_x = out_dir * eased * (bounds.width * 0.14).min(150.0);
+                    let pw = prev_dims.width.max(1) as f32;
+                    let ph = prev_dims.height.max(1) as f32;
+                    let p_zoom = if *prev_fit {
+                        (bounds.width / pw).min(bounds.height / ph).min(1.0)
+                    } else {
+                        self.transform.zoom
+                    };
+                    let dw = pw * p_zoom;
+                    let dh = ph * p_zoom;
+                    let ocx = bounds.width / 2.0 + out_slide_x;
+                    let ocy = bounds.height / 2.0;
+                    let rect = Rectangle::new(Point::new(ocx - dw / 2.0, ocy - dh / 2.0), Size::new(dw, dh));
+                    frame.draw_image(rect, canvas::Image::new(prev_handle).opacity(out_alpha));
+                }
+            }
+        }
+
         if let Some(handle) = self.handle {
-            let eased = ease_out_cubic(self.open_progress);
-            let (anim_scale, slide_x, slide_y) = match self.transition {
-                ViewerTransition::Zoom => (0.80 + 0.20 * eased, 0.0, (1.0 - eased) * 18.0),
-                ViewerTransition::SlideNext => {
-                    (1.0, (1.0 - eased) * (bounds.width * 0.22).min(240.0), 0.0)
-                }
-                ViewerTransition::SlidePrev => {
-                    (1.0, -(1.0 - eased) * (bounds.width * 0.22).min(240.0), 0.0)
-                }
+            let (anim_scale, slide_x, slide_y, in_alpha) = match self.transition {
+                ViewerTransition::Zoom => (
+                    0.82 + 0.18 * eased,
+                    0.0,
+                    (1.0 - eased) * 16.0,
+                    if self.open_progress < 1.0 { eased } else { 1.0 },
+                ),
+                ViewerTransition::SlideNext => (
+                    1.0,
+                    (1.0 - eased) * (bounds.width * 0.18).min(200.0),
+                    0.0,
+                    if self.open_progress < 1.0 {
+                        0.35 + 0.65 * eased
+                    } else {
+                        1.0
+                    },
+                ),
+                ViewerTransition::SlidePrev => (
+                    1.0,
+                    -(1.0 - eased) * (bounds.width * 0.18).min(200.0),
+                    0.0,
+                    if self.open_progress < 1.0 {
+                        0.35 + 0.65 * eased
+                    } else {
+                        1.0
+                    },
+                ),
             };
             let img_w = self.dimensions.width.max(1) as f32;
             let img_h = self.dimensions.height.max(1) as f32;
@@ -198,8 +253,19 @@ impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
                     frame.scale_nonuniform(iced::Vector::new(sx, sy));
                 }
                 let rect = Rectangle::new(Point::new(-w / 2.0, -h / 2.0), Size::new(w, h));
-                frame.draw_image(rect, handle);
+                frame.draw_image(rect, canvas::Image::new(handle).opacity(in_alpha.clamp(0.0, 1.0)));
             });
+        }
+
+        if self.app_open_progress < 1.0 {
+            let veil_alpha = (1.0 - ease_out_cubic(self.app_open_progress)).clamp(0.0, 1.0);
+            if veil_alpha > 0.005 {
+                frame.fill_rectangle(
+                    Point::ORIGIN,
+                    bounds.size(),
+                    Color::from_rgba(0.027, 0.035, 0.063, veil_alpha),
+                );
+            }
         }
 
         vec![frame.into_geometry()]
@@ -376,11 +442,13 @@ pub fn render_viewer(state: &AppState, tokens: TiyaTokens) -> Element<'_, Messag
             != session.current_path();
         Canvas::new(PhotoCanvas {
             handle: state.active_image_handle.as_ref(),
+            prev_snapshot: state.prev_viewer_snapshot.as_ref(),
             backdrop_handle: state.viewer_backdrop_handle.as_ref(),
             dimensions: dims,
             transform: session.transform,
             background: state.settings.viewer_background,
             open_progress: state.viewer_open_progress,
+            app_open_progress: state.app_open_progress,
             transition: state.viewer_transition,
             fit_to_window: session.fit_to_window,
             is_preview,

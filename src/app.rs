@@ -77,12 +77,23 @@ impl TiyaPhotosApp {
         )
     }
 
+    fn snapshot_outgoing_photo(&mut self) {
+        self.state.prev_viewer_snapshot = self.state.active_image_handle.clone().map(|h| {
+            (
+                h,
+                self.state.active_image_dimensions,
+                self.state.viewer_session.fit_to_window,
+            )
+        });
+    }
+
     fn open_path(&mut self, path: PathBuf) -> Task<Message> {
         let items = discover_folder_images(&path);
         let idx = items.iter().position(|p| p == &path).unwrap_or(0);
         self.state.viewer_session = ViewerSession::from_items(items, idx);
         self.state.in_viewer = true;
         self.state.viewer_transition = ViewerTransition::Zoom;
+        self.state.prev_viewer_snapshot = None;
         self.state.viewer_preview_path = None;
 
         let mark_task = if let Some(db) = self.state.db.clone() {
@@ -645,6 +656,7 @@ impl TiyaPhotosApp {
             }
             Message::ExitViewer => {
                 self.state.viewer_session.slideshow_active = false;
+                self.state.prev_viewer_snapshot = None;
                 if self.state.in_viewer && self.state.active_image_handle.is_some() {
                     self.state.viewer_transition = ViewerTransition::Zoom;
                     self.state.closing_target = Some(CloseTarget::ExitToLibrary);
@@ -656,6 +668,7 @@ impl TiyaPhotosApp {
             }
             Message::ViewerNext | Message::SlideshowTick => {
                 if self.state.in_viewer {
+                    self.snapshot_outgoing_photo();
                     self.state.viewer_transition = ViewerTransition::SlideNext;
                     self.state.viewer_session.next();
                     return self.load_current_viewer_photo();
@@ -663,6 +676,7 @@ impl TiyaPhotosApp {
             }
             Message::ViewerPrev => {
                 if self.state.in_viewer {
+                    self.snapshot_outgoing_photo();
                     self.state.viewer_transition = ViewerTransition::SlidePrev;
                     self.state.viewer_session.prev();
                     return self.load_current_viewer_photo();
@@ -670,6 +684,7 @@ impl TiyaPhotosApp {
             }
             Message::ViewerFirst => {
                 if self.state.in_viewer {
+                    self.snapshot_outgoing_photo();
                     self.state.viewer_transition = ViewerTransition::SlidePrev;
                     self.state.viewer_session.select(0);
                     return self.load_current_viewer_photo();
@@ -678,12 +693,14 @@ impl TiyaPhotosApp {
             Message::ViewerLast => {
                 if self.state.in_viewer && !self.state.viewer_session.items.is_empty() {
                     let last = self.state.viewer_session.items.len() - 1;
+                    self.snapshot_outgoing_photo();
                     self.state.viewer_transition = ViewerTransition::SlideNext;
                     self.state.viewer_session.select(last);
                     return self.load_current_viewer_photo();
                 }
             }
             Message::ViewerSelectIndex(idx) => {
+                self.snapshot_outgoing_photo();
                 self.state.viewer_transition = if idx >= self.state.viewer_session.current_index {
                     ViewerTransition::SlideNext
                 } else {
@@ -975,6 +992,7 @@ impl TiyaPhotosApp {
             }
             Message::WindowClose => {
                 if self.state.closing_target.is_none() {
+                    self.state.prev_viewer_snapshot = None;
                     self.state.viewer_transition = ViewerTransition::Zoom;
                     self.state.closing_target = Some(CloseTarget::CloseWindow);
                     self.state.closing_started = Some(std::time::Instant::now());
@@ -1014,7 +1032,7 @@ impl TiyaPhotosApp {
 
                 if let Some(app_started) = self.state.app_open_started {
                     let elapsed = now.duration_since(app_started).as_secs_f32();
-                    self.state.app_open_progress = (elapsed / 0.22).min(1.0);
+                    self.state.app_open_progress = (elapsed / 0.24).min(1.0);
                     if self.state.app_open_progress >= 1.0 {
                         self.state.app_open_started = None;
                     }
@@ -1022,11 +1040,12 @@ impl TiyaPhotosApp {
 
                 if let Some(close_started) = self.state.closing_started {
                     let elapsed = now.duration_since(close_started).as_secs_f32();
-                    let t = (elapsed / 0.16).min(1.0);
+                    let t = (elapsed / 0.18).min(1.0);
                     self.state.viewer_open_progress = 1.0 - t;
                     self.state.app_open_progress = 1.0 - t;
                     if t >= 1.0 {
                         self.state.closing_started = None;
+                        self.state.prev_viewer_snapshot = None;
                         match self.state.closing_target.take() {
                             Some(CloseTarget::ExitToLibrary) => {
                                 self.state.in_viewer = false;
@@ -1048,12 +1067,14 @@ impl TiyaPhotosApp {
 
                 if let Some(started) = self.state.viewer_open_started {
                     let elapsed = now.duration_since(started).as_secs_f32();
-                    self.state.viewer_open_progress = (elapsed / 0.24).min(1.0);
+                    self.state.viewer_open_progress = (elapsed / 0.26).min(1.0);
                     if self.state.viewer_open_progress >= 1.0 {
                         self.state.viewer_open_started = None;
+                        self.state.prev_viewer_snapshot = None;
                     }
                 } else {
                     self.state.viewer_open_progress = 1.0;
+                    self.state.prev_viewer_snapshot = None;
                 }
 
                 if self.state.viewer_open_progress >= 1.0
