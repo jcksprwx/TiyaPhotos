@@ -111,7 +111,7 @@ pub struct AppState {
     pub active_photo: Option<LoadedPhoto>,
     pub active_image_handle: Option<iced_image::Handle>,
     pub active_image_dimensions: Dimensions,
-    pub viewer_handle_cache: HashMap<PathBuf, (iced_image::Handle, Dimensions)>,
+    pub viewer_handle_cache: HashMap<PathBuf, (iced_image::Handle, Dimensions, bool)>,
     pub viewer_handle_order: VecDeque<PathBuf>,
     pub prev_viewer_snapshot: Option<(iced_image::Handle, Dimensions, bool)>,
     pub viewer_preview_path: Option<PathBuf>,
@@ -132,6 +132,8 @@ pub struct AppState {
     pub show_info_panel: bool,
     pub viewer_error: Option<String>,
     pub decode_cancel: Option<CancellationToken>,
+    pub preload_cancel: Option<CancellationToken>,
+    pub active_is_full_res: bool,
     pub memory_cache: Arc<MemoryImageCache>,
 }
 
@@ -205,6 +207,8 @@ impl Default for AppState {
             show_info_panel: false,
             viewer_error: None,
             decode_cancel: None,
+            preload_cancel: None,
+            active_is_full_res: false,
             memory_cache: Arc::new(MemoryImageCache::new(cache_bytes, 256)),
         }
     }

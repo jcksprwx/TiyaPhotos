@@ -188,6 +188,55 @@ pub fn decode_psd(bytes: &[u8]) -> TiyaResult<DecodedImage> {
     })
 }
 
+/// Extract an embedded JPEG thumbnail from a PSD's Image Resources section (8BIM 1036) in ~1ms.
+pub fn decode_psd_preview_path(path: &std::path::Path) -> Option<DecodedImage> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut buf = vec![0u8; 512 * 1024];
+    let n = file.read(&mut buf).ok()?;
+    let data = &buf[..n];
+    if data.len() < 34 || &data[0..4] != b"8BPS" {
+        return None;
+    }
+    let mut pos = 26usize;
+    let color_len = u32::from_be_bytes(data.get(pos..pos + 4)?.try_into().ok()?) as usize;
+    pos = pos.checked_add(4 + color_len)?;
+    let res_len = u32::from_be_bytes(data.get(pos..pos + 4)?.try_into().ok()?) as usize;
+    pos += 4;
+    let res_end = pos.saturating_add(res_len).min(data.len());
+
+    while pos + 12 <= res_end {
+        if &data[pos..pos + 4] != b"8BIM" {
+            break;
+        }
+        let id = u16::from_be_bytes([data[pos + 4], data[pos + 5]]);
+        pos += 6;
+        let name_len = *data.get(pos)? as usize;
+        let name_total = (1 + name_len + 1) & !1;
+        pos = pos.checked_add(name_total)?;
+        let size = u32::from_be_bytes(data.get(pos..pos + 4)?.try_into().ok()?) as usize;
+        pos += 4;
+        if pos + size > res_end {
+            break;
+        }
+        if id == 1036 && size > 28 {
+            let jpeg_bytes = &data[pos + 28..pos + size];
+            if let Ok(img) = image::load_from_memory_with_format(jpeg_bytes, image::ImageFormat::Jpeg) {
+                let rgba = img.to_rgba8();
+                let (w, h) = rgba.dimensions();
+                return Some(DecodedImage {
+                    dimensions: Dimensions::new(w, h),
+                    rgba8: rgba.into_raw(),
+                    format: ImageFormat::Psd,
+                    frames: Vec::new(),
+                });
+            }
+        }
+        pos = pos.checked_add((size + 1) & !1)?;
+    }
+    None
+}
+
 /// Decode DirectDraw Surface (DDS) texture to RGBA8.
 pub fn decode_dds(bytes: &[u8]) -> TiyaResult<DecodedImage> {
     let dds = image_dds::ddsfile::Dds::read(&mut Cursor::new(bytes))

@@ -87,6 +87,7 @@ impl TiyaPhotosApp {
         path: PathBuf,
         handle: iced_image::Handle,
         dims: Dimensions,
+        is_full_res: bool,
     ) {
         if !self.state.viewer_handle_cache.contains_key(&path) {
             if self.state.viewer_handle_order.len() >= 16 {
@@ -96,7 +97,65 @@ impl TiyaPhotosApp {
             }
             self.state.viewer_handle_order.push_back(path.clone());
         }
-        self.state.viewer_handle_cache.insert(path, (handle, dims));
+        self.state
+            .viewer_handle_cache
+            .insert(path, (handle, dims, is_full_res));
+    }
+
+    fn upgrade_to_full_res_if_needed(&mut self) {
+        if self.state.active_is_full_res {
+            return;
+        }
+        let Some(photo) = &self.state.active_photo else {
+            return;
+        };
+        let t = self.state.viewer_session.transform;
+        let (dims, handle) = if t.rotation_quarters.rem_euclid(4) != 0
+            || t.flip_horizontal
+            || t.flip_vertical
+        {
+            let (d, rgba) = transform_rgba(
+                &photo.rgba8,
+                photo.dimensions,
+                t.rotation_quarters,
+                t.flip_horizontal,
+                t.flip_vertical,
+            );
+            (d, iced_image::Handle::from_rgba(d.width, d.height, rgba))
+        } else {
+            (
+                photo.dimensions,
+                iced_image::Handle::from_rgba(
+                    photo.dimensions.width,
+                    photo.dimensions.height,
+                    photo.rgba8.as_ref().clone(),
+                ),
+            )
+        };
+        let path = photo.path.clone();
+        self.state.active_is_full_res = true;
+        self.state.active_image_dimensions = dims;
+        self.state.active_image_handle = Some(handle.clone());
+        self.cache_viewer_handle(path, handle, dims, true);
+    }
+
+    fn schedule_neighbor_preload(&mut self) -> Task<Message> {
+        if let Some(prev) = self.state.preload_cancel.take() {
+            prev.cancel();
+        }
+        let neighbors = self.state.viewer_session.preload_neighbors();
+        if neighbors.is_empty() {
+            return Task::none();
+        }
+        let cancel = CancellationToken::new();
+        self.state.preload_cancel = Some(cancel.clone());
+        let cache = Arc::clone(&self.state.memory_cache);
+        Task::perform(
+            async move {
+                preload_paths_async(neighbors, cache, cancel).await;
+            },
+            |_| Message::AnimationTick,
+        )
     }
 
     fn rebuild_viewer_transformed_handle(&mut self) {
@@ -111,6 +170,7 @@ impl TiyaPhotosApp {
             t.flip_horizontal,
             t.flip_vertical,
         );
+        self.state.active_is_full_res = true;
         self.state.active_image_dimensions = dims;
         self.state.active_image_handle =
             Some(iced_image::Handle::from_rgba(dims.width, dims.height, rgba));
@@ -202,6 +262,9 @@ impl TiyaPhotosApp {
         if let Some(prev_cancel) = self.state.decode_cancel.take() {
             prev_cancel.cancel();
         }
+        if let Some(prev_preload) = self.state.preload_cancel.take() {
+            prev_preload.cancel();
+        }
 
         let Some(path) = self.state.viewer_session.current_path().map(PathBuf::from) else {
             return Task::none();
@@ -221,7 +284,7 @@ impl TiyaPhotosApp {
         }
 
         let mut need_preview = false;
-        if let Some((cached_handle, cached_dims)) =
+        if let Some((cached_handle, cached_dims, is_full)) =
             self.state.viewer_handle_cache.get(&path).cloned()
         {
             let fit = ViewportTransform::fit_zoom(cached_dims, (1100.0, 700.0));
@@ -230,6 +293,7 @@ impl TiyaPhotosApp {
             self.state.viewer_session.snap_transform(t);
             self.state.active_image_handle = Some(cached_handle);
             self.state.active_image_dimensions = cached_dims;
+            self.state.active_is_full_res = is_full;
             self.state.viewer_preview_path = Some(path.clone());
             self.state.viewer_open_progress = 0.0;
             self.state.viewer_open_started = Some(std::time::Instant::now());
@@ -244,9 +308,10 @@ impl TiyaPhotosApp {
                 cached.dimensions.height,
                 cached.rgba8.as_ref().clone(),
             );
-            self.cache_viewer_handle(path.clone(), handle.clone(), cached.dimensions);
+            self.cache_viewer_handle(path.clone(), handle.clone(), cached.dimensions, true);
             self.state.active_image_handle = Some(handle);
             self.state.active_image_dimensions = cached.dimensions;
+            self.state.active_is_full_res = true;
             self.state.viewer_preview_path = Some(path.clone());
             self.state.viewer_open_progress = 0.0;
             self.state.viewer_open_started = Some(std::time::Instant::now());
@@ -259,19 +324,19 @@ impl TiyaPhotosApp {
                 self.state.viewer_session.snap_transform(t);
                 self.state.active_image_dimensions = thumb_dims;
             }
+            self.state.active_is_full_res = false;
             self.state.active_image_handle = Some(thumb_handle.clone());
             self.state.viewer_preview_path = Some(path.clone());
             self.state.viewer_open_progress = 0.0;
             self.state.viewer_open_started = Some(std::time::Instant::now());
             self.state.viewer_last_frame = Some(std::time::Instant::now());
         } else {
+            self.state.active_is_full_res = false;
             self.state.viewer_preview_path = None;
             need_preview = true;
         }
 
         let cache = Arc::clone(&self.state.memory_cache);
-        let neighbors = self.state.viewer_session.preload_neighbors();
-        let preload_cache = Arc::clone(&self.state.memory_cache);
 
         let decode_task = Task::perform(
             {
@@ -295,14 +360,7 @@ impl TiyaPhotosApp {
             Task::none()
         };
 
-        let preload_task = Task::perform(
-            async move {
-                preload_paths_async(neighbors, preload_cache).await;
-            },
-            |_| Message::AnimationTick,
-        );
-
-        Task::batch([preview_task, decode_task, preload_task])
+        Task::batch([preview_task, decode_task])
     }
 
     fn schedule_visible_thumbnails(&mut self) -> Task<Message> {
@@ -692,28 +750,53 @@ impl TiyaPhotosApp {
             Message::PreviewDecoded(None) => {}
             Message::PhotoDecoded(Ok(loaded)) => {
                 if self.state.viewer_session.current_path() == Some(loaded.path.as_path()) {
-                    let fit = ViewportTransform::fit_zoom(loaded.dimensions, (1100.0, 700.0));
-                    let mut t = ViewportTransform::default();
-                    t.zoom = fit;
-                    self.state.viewer_session.snap_transform(t);
+                    if self.state.viewer_session.fit_to_window {
+                        let fit = ViewportTransform::fit_zoom(loaded.dimensions, (1100.0, 700.0));
+                        let mut t = ViewportTransform::default();
+                        t.zoom = fit;
+                        self.state.viewer_session.snap_transform(t);
+                    }
                     if self.state.viewer_preview_path.as_ref() != Some(&loaded.path) {
                         self.state.viewer_open_progress = 0.0;
                         self.state.viewer_open_started = Some(std::time::Instant::now());
                         self.state.viewer_last_frame = Some(std::time::Instant::now());
                     }
                     self.state.viewer_preview_path = Some(loaded.path.clone());
-                    let handle = iced_image::Handle::from_rgba(
-                        loaded.dimensions.width,
-                        loaded.dimensions.height,
-                        loaded.rgba8.as_ref().clone(),
-                    );
+
+                    let is_full = loaded.display_rgba8.is_none() || !self.state.viewer_session.fit_to_window;
+                    let (disp_dims, handle) = if is_full {
+                        (
+                            loaded.dimensions,
+                            iced_image::Handle::from_rgba(
+                                loaded.dimensions.width,
+                                loaded.dimensions.height,
+                                loaded.rgba8.as_ref().clone(),
+                            ),
+                        )
+                    } else {
+                        let disp_bytes = loaded
+                            .display_rgba8
+                            .as_ref()
+                            .cloned()
+                            .unwrap_or_else(|| loaded.rgba8.as_ref().clone());
+                        (
+                            loaded.display_dimensions,
+                            iced_image::Handle::from_rgba(
+                                loaded.display_dimensions.width,
+                                loaded.display_dimensions.height,
+                                disp_bytes,
+                            ),
+                        )
+                    };
                     self.cache_viewer_handle(
                         loaded.path.clone(),
                         handle.clone(),
-                        loaded.dimensions,
+                        disp_dims,
+                        is_full,
                     );
+                    self.state.active_is_full_res = is_full;
                     self.state.active_image_handle = Some(handle);
-                    self.state.active_image_dimensions = loaded.dimensions;
+                    self.state.active_image_dimensions = disp_dims;
                     self.state.active_photo = Some(loaded);
                     let t = self.state.viewer_session.transform;
                     if t.rotation_quarters.rem_euclid(4) != 0
@@ -723,6 +806,8 @@ impl TiyaPhotosApp {
                         self.rebuild_viewer_transformed_handle();
                     }
                     self.state.viewer_error = None;
+                    let preload_task = self.schedule_neighbor_preload();
+                    let thumb_task = self.schedule_filmstrip_thumbnails();
                     if self.state.in_editor {
                         if let Some(photo) = &self.state.active_photo {
                             let (pdims, prgba) =
@@ -736,11 +821,12 @@ impl TiyaPhotosApp {
                             self.state.editor_status = None;
                         }
                         return Task::batch([
-                            self.schedule_filmstrip_thumbnails(),
+                            thumb_task,
+                            preload_task,
                             self.render_editor_preview(),
                         ]);
                     }
-                    return self.schedule_filmstrip_thumbnails();
+                    return Task::batch([thumb_task, preload_task]);
                 }
             }
             Message::PhotoDecoded(Err(err)) => {
@@ -808,6 +894,7 @@ impl TiyaPhotosApp {
                 cursor_x,
                 cursor_y,
             } => {
+                self.upgrade_to_full_res_if_needed();
                 if self.state.viewer_session.fit_to_window {
                     self.state.viewer_session.fit_to_window = false;
                     let fit = ViewportTransform::fit_zoom(
@@ -827,6 +914,7 @@ impl TiyaPhotosApp {
                 }
             }
             Message::ViewerZoomStep(factor) => {
+                self.upgrade_to_full_res_if_needed();
                 if self.state.viewer_session.fit_to_window {
                     self.state.viewer_session.fit_to_window = false;
                     let fit = ViewportTransform::fit_zoom(
@@ -876,6 +964,7 @@ impl TiyaPhotosApp {
                 }
             }
             Message::ViewerActualSize => {
+                self.upgrade_to_full_res_if_needed();
                 self.state.viewer_session.fit_to_window = false;
                 self.state.viewer_session.target_transform.actual_size();
                 if self.state.viewer_last_frame.is_none() {

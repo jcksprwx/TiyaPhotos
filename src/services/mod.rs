@@ -20,8 +20,19 @@ pub struct LoadedPhoto {
     pub dimensions: Dimensions,
     pub format: ImageFormat,
     pub rgba8: Arc<Vec<u8>>,
+    pub display_dimensions: Dimensions,
+    pub display_rgba8: Option<Vec<u8>>,
     pub frames: Vec<AnimationFrame>,
     pub metadata: PhotoMetadata,
+}
+
+fn downscale_for_display(rgba8: &[u8], dims: Dimensions, max_dim: u32) -> Option<(Dimensions, Vec<u8>)> {
+    let w = dims.width.max(1);
+    let h = dims.height.max(1);
+    if w <= max_dim && h <= max_dim {
+        return None;
+    }
+    Some(tiya_editor::make_editor_preview(rgba8, dims, max_dim))
 }
 
 /// Thumbnail payload returned to the gallery UI.
@@ -202,12 +213,19 @@ pub async fn decode_photo_async(
         }
 
         if let Some(cached) = cache.get_decoded(&path) {
+            let disp = downscale_for_display(&cached.rgba8, cached.dimensions, 2048);
+            let (display_dimensions, display_rgba8) = match disp {
+                Some((d, b)) => (d, Some(b)),
+                None => (cached.dimensions, None),
+            };
             let metadata = extract_from_path(&path, Some(cached.format), Some(cached.dimensions));
             return Ok(LoadedPhoto {
                 path,
                 dimensions: cached.dimensions,
                 format: cached.format,
                 rgba8: cached.rgba8,
+                display_dimensions,
+                display_rgba8,
                 frames: Vec::new(),
                 metadata,
             });
@@ -217,6 +235,16 @@ pub async fn decode_photo_async(
         if cancel.is_cancelled() {
             return Err(TiyaError::Cancelled);
         }
+
+        let disp = if decoded.frames.is_empty() {
+            downscale_for_display(&decoded.rgba8, decoded.dimensions, 2048)
+        } else {
+            None
+        };
+        let (display_dimensions, display_rgba8) = match disp {
+            Some((d, b)) => (d, Some(b)),
+            None => (decoded.dimensions, None),
+        };
 
         let rgba8 = Arc::new(decoded.rgba8);
         if decoded.frames.is_empty() {
@@ -234,6 +262,8 @@ pub async fn decode_photo_async(
             dimensions: decoded.dimensions,
             format: decoded.format,
             rgba8,
+            display_dimensions,
+            display_rgba8,
             frames: decoded.frames,
             metadata,
         })
@@ -244,17 +274,28 @@ pub async fn decode_photo_async(
     Ok(result)
 }
 
-/// Preload adjacent images into `MemoryImageCache` concurrently in the background.
-pub async fn preload_paths_async(paths: Vec<PathBuf>, cache: Arc<MemoryImageCache>) {
+/// Preload adjacent images into `MemoryImageCache` concurrently, cancellable on rapid navigation.
+pub async fn preload_paths_async(
+    paths: Vec<PathBuf>,
+    cache: Arc<MemoryImageCache>,
+    cancel: CancellationToken,
+) {
     let mut set = tokio::task::JoinSet::new();
     for path in paths {
+        if cancel.is_cancelled() {
+            break;
+        }
         if cache.get_decoded(&path).is_some() {
             continue;
         }
         let c = Arc::clone(&cache);
+        let tok = cancel.clone();
         set.spawn_blocking(move || {
+            if tok.is_cancelled() {
+                return;
+            }
             if let Ok(decoded) = decode_path(&path) {
-                if decoded.frames.is_empty() {
+                if !tok.is_cancelled() && decoded.frames.is_empty() {
                     c.insert_decoded(
                         path,
                         decoded.dimensions,
@@ -265,5 +306,10 @@ pub async fn preload_paths_async(paths: Vec<PathBuf>, cache: Arc<MemoryImageCach
             }
         });
     }
-    while set.join_next().await.is_some() {}
+    while let Some(_) = set.join_next().await {
+        if cancel.is_cancelled() {
+            set.abort_all();
+            break;
+        }
+    }
 }
