@@ -16,4 +16,5 @@ tiny-skia.workspace = true
 psd.workspace = true
 image_dds.workspace = true
 rawler.workspace = true
+kamadak-exif.workspace = true
 tracing.workspace = true

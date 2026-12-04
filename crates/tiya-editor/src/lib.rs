@@ -120,6 +120,41 @@ impl EditHistory {
     }
 }
 
+/// Fast geometry-only transform (90-degree rotations and flips) for viewer display.
+pub fn transform_rgba(
+    src_rgba: &[u8],
+    src_dims: Dimensions,
+    rotation_quarters: i32,
+    flip_horizontal: bool,
+    flip_vertical: bool,
+) -> (Dimensions, Vec<u8>) {
+    let rq = rotation_quarters.rem_euclid(4);
+    if rq == 0 && !flip_horizontal && !flip_vertical {
+        return (src_dims, src_rgba.to_vec());
+    }
+    let w = src_dims.width.max(1);
+    let h = src_dims.height.max(1);
+    let Some(buf) = ImageBuffer::<Rgba<u8>, _>::from_raw(w, h, src_rgba.to_vec()) else {
+        return (src_dims, src_rgba.to_vec());
+    };
+    let mut dyn_img = image::DynamicImage::ImageRgba8(buf);
+    if flip_horizontal {
+        dyn_img = dyn_img.fliph();
+    }
+    if flip_vertical {
+        dyn_img = dyn_img.flipv();
+    }
+    match rq {
+        1 => dyn_img = dyn_img.rotate90(),
+        2 => dyn_img = dyn_img.rotate180(),
+        3 => dyn_img = dyn_img.rotate270(),
+        _ => {}
+    }
+    let out = dyn_img.to_rgba8();
+    let (ow, oh) = out.dimensions();
+    (Dimensions::new(ow, oh), out.into_raw())
+}
+
 /// Downscale a full-resolution RGBA8 image to a fast interactive editor preview buffer.
 pub fn make_editor_preview(
     src_rgba: &[u8],

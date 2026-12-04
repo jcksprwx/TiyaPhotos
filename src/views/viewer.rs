@@ -223,12 +223,7 @@ impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
             let img_w = self.dimensions.width.max(1) as f32;
             let img_h = self.dimensions.height.max(1) as f32;
             let eff_zoom = if self.fit_to_window {
-                let (rot_w, rot_h) = if self.transform.rotation_quarters.rem_euclid(2) == 1 {
-                    (img_h, img_w)
-                } else {
-                    (img_w, img_h)
-                };
-                let fit = (bounds.width / rot_w).min(bounds.height / rot_h);
+                let fit = (bounds.width / img_w).min(bounds.height / img_h);
                 if self.is_preview {
                     fit
                 } else {
@@ -242,20 +237,8 @@ impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
             let cx = bounds.width / 2.0 + self.transform.pan_x + slide_x;
             let cy = bounds.height / 2.0 + self.transform.pan_y + slide_y;
 
-            frame.with_save(|frame| {
-                frame.translate(iced::Vector::new(cx, cy));
-                let angle = (self.transform.rotation_quarters as f32) * std::f32::consts::FRAC_PI_2;
-                if angle != 0.0 {
-                    frame.rotate(angle);
-                }
-                let sx = if self.transform.flip_horizontal { -1.0 } else { 1.0 };
-                let sy = if self.transform.flip_vertical { -1.0 } else { 1.0 };
-                if sx != 1.0 || sy != 1.0 {
-                    frame.scale_nonuniform(iced::Vector::new(sx, sy));
-                }
-                let rect = Rectangle::new(Point::new(-w / 2.0, -h / 2.0), Size::new(w, h));
-                frame.draw_image(rect, canvas::Image::new(handle).opacity(in_alpha.clamp(0.0, 1.0)));
-            });
+            let rect = Rectangle::new(Point::new(cx - w / 2.0, cy - h / 2.0), Size::new(w, h));
+            frame.draw_image(rect, canvas::Image::new(handle).opacity(in_alpha.clamp(0.0, 1.0)));
         }
 
         if self.app_open_progress < 1.0 {
@@ -583,53 +566,24 @@ pub fn render_viewer(state: &AppState, tokens: TiyaTokens) -> Element<'_, Messag
     });
 
     let hud_eased = ease_out_cubic(state.viewer_hud_progress);
-    let bottom_zone: Element<'_, Message> = if hud_eased <= 0.01 {
-        let handle_bar = container(Space::new().width(Length::Fixed(110.0)).height(Length::Fixed(4.0)))
-            .style(|_t| container::Style {
-                background: Some(Background::Color(Color::from_rgba8(255, 255, 255, 0.28))),
-                border: Border {
-                    color: Color::TRANSPARENT,
-                    width: 0.0,
-                    radius: Radius::from(99.0),
-                },
-                ..Default::default()
-            });
-        mouse_area(
-            container(handle_bar)
-                .width(Length::Fill)
-                .height(Length::Fixed(76.0))
-                .align_x(Alignment::Center)
-                .align_y(Alignment::End)
-                .padding([0, 0]),
-        )
-        .on_enter(Message::ViewerHudHover(true))
-        .on_exit(Message::ViewerHudHover(false))
-        .into()
-    } else {
-        let mut bottom_hud = column![caption_pill, pill_bar]
-            .spacing(6)
-            .align_x(Alignment::Center);
+    let mut bottom_hud = column![].spacing(6).align_x(Alignment::Center);
 
-        if session.show_filmstrip && !session.items.is_empty() {
-            bottom_hud = bottom_hud.push(render_filmstrip(state, tokens));
-        }
+    if hud_eased > 0.01 {
+        bottom_hud = bottom_hud.push(caption_pill).push(pill_bar);
+    }
 
-        let slide_offset = (1.0 - hud_eased) * 28.0;
-        let padded_hud = container(
-            column![
-                bottom_hud,
-                Space::new().height(Length::Fixed(slide_offset)),
-            ]
+    if session.show_filmstrip && !session.items.is_empty() {
+        bottom_hud = bottom_hud.push(render_filmstrip(state, tokens, hud_eased));
+    }
+
+    let bottom_zone: Element<'_, Message> = mouse_area(
+        container(bottom_hud)
+            .width(Length::Fill)
             .align_x(Alignment::Center),
-        )
-        .width(Length::Fill)
-        .align_x(Alignment::Center);
-
-        mouse_area(padded_hud)
-            .on_enter(Message::ViewerHudHover(true))
-            .on_exit(Message::ViewerHudHover(false))
-            .into()
-    };
+    )
+    .on_enter(Message::ViewerHudHover(true))
+    .on_exit(Message::ViewerHudHover(false))
+    .into();
 
     let top_right_close = row![
         Space::new().width(Length::Fill),

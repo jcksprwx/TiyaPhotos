@@ -7,6 +7,29 @@ use image::AnimationDecoder;
 use std::io::Cursor;
 use tiya_core::{Dimensions, ImageFormat, TiyaError, TiyaResult};
 
+fn exif_orientation_from_bytes(bytes: &[u8]) -> u32 {
+    let Ok(exif_data) = exif::Reader::new().read_from_container(&mut Cursor::new(bytes)) else {
+        return 1;
+    };
+    exif_data
+        .get_field(exif::Tag::Orientation, exif::In::PRIMARY)
+        .and_then(|f| f.value.get_uint(0))
+        .unwrap_or(1)
+}
+
+fn apply_exif_orientation(dyn_img: image::DynamicImage, orientation: u32) -> image::DynamicImage {
+    match orientation {
+        2 => dyn_img.fliph(),
+        3 => dyn_img.rotate180(),
+        4 => dyn_img.flipv(),
+        5 => dyn_img.rotate90().fliph(),
+        6 => dyn_img.rotate90(),
+        7 => dyn_img.rotate270().fliph(),
+        8 => dyn_img.rotate270(),
+        _ => dyn_img,
+    }
+}
+
 /// Decode a standard raster image using the `image` crate (JPEG, PNG, BMP, TIFF, ICO, static GIF/WebP).
 pub fn decode_standard_raster(bytes: &[u8], format: ImageFormat) -> TiyaResult<DecodedImage> {
     let img_fmt = match format {
@@ -38,6 +61,8 @@ pub fn decode_standard_raster(bytes: &[u8], format: ImageFormat) -> TiyaResult<D
             }
         },
     };
+    let orientation = exif_orientation_from_bytes(bytes);
+    let dyn_img = apply_exif_orientation(dyn_img, orientation);
     let rgba = dyn_img.to_rgba8();
     let (width, height) = rgba.dimensions();
 
@@ -224,6 +249,8 @@ pub fn decode_raw(bytes: &[u8], format: ImageFormat) -> TiyaResult<DecodedImage>
     let dyn_img = developed
         .to_dynamic_image()
         .ok_or_else(|| TiyaError::Decode("RAW development produced empty image".into()))?;
+    let orientation = exif_orientation_from_bytes(bytes);
+    let dyn_img = apply_exif_orientation(dyn_img, orientation);
     let rgba = dyn_img.to_rgba8();
     let (width, height) = rgba.dimensions();
 

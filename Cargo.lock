@@ -5706,6 +5706,7 @@ version = "0.1.4"
 dependencies = [
  "image",
  "image_dds",
+ "kamadak-exif",
  "psd",
  "rawler",
  "resvg",

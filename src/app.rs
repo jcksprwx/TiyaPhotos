@@ -16,7 +16,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tiya_core::CancellationToken;
 use tiya_database::Database;
-use tiya_editor::{apply_adjustments, export_rgba_to_path, make_editor_preview, EditHistory};
+use tiya_editor::{
+    apply_adjustments, export_rgba_to_path, make_editor_preview, transform_rgba, EditHistory,
+};
 use tiya_gallery::{
     filter_and_sort, find_duplicate_groups, visible_range, GalleryFilter, SortOrder,
 };
@@ -77,6 +79,23 @@ impl TiyaPhotosApp {
         )
     }
 
+    fn rebuild_viewer_transformed_handle(&mut self) {
+        let Some(photo) = &self.state.active_photo else {
+            return;
+        };
+        let t = self.state.viewer_session.transform;
+        let (dims, rgba) = transform_rgba(
+            &photo.rgba8,
+            photo.dimensions,
+            t.rotation_quarters,
+            t.flip_horizontal,
+            t.flip_vertical,
+        );
+        self.state.active_image_dimensions = dims;
+        self.state.active_image_handle =
+            Some(iced_image::Handle::from_rgba(dims.width, dims.height, rgba));
+    }
+
     fn snapshot_outgoing_photo(&mut self) {
         self.state.prev_viewer_snapshot = self.state.active_image_handle.clone().map(|h| {
             (
@@ -121,10 +140,27 @@ impl TiyaPhotosApp {
 
     fn schedule_filmstrip_thumbnails(&mut self) -> Task<Message> {
         let session = &self.state.viewer_session;
-        let start = session.current_index.saturating_sub(4);
-        let end = (session.current_index + 5).min(session.items.len());
+        let len = session.items.len();
+        if len == 0 {
+            return Task::none();
+        }
+        let center = session.current_index.min(len - 1);
+        let mut ordered = Vec::with_capacity(len);
+        ordered.push(center);
+        for offset in 1..len {
+            if center + offset < len {
+                ordered.push(center + offset);
+            }
+            if let Some(left) = center.checked_sub(offset) {
+                ordered.push(left);
+            }
+        }
+
         let mut tasks = Vec::new();
-        for idx in start..end {
+        for idx in ordered {
+            if self.state.pending_thumbnails.len() >= 20 || tasks.len() >= 16 {
+                break;
+            }
             let path = &session.items[idx];
             if self.state.thumbnails.contains_key(path)
                 || self.state.pending_thumbnails.contains(path)
@@ -138,9 +174,6 @@ impl TiyaPhotosApp {
                 async move { load_thumbnail_async(p, 0, 128, cache).await },
                 Message::ThumbnailLoaded,
             ));
-            if tasks.len() >= 4 {
-                break;
-            }
         }
         Task::batch(tasks)
     }
@@ -522,8 +555,15 @@ impl TiyaPhotosApp {
                     .insert(loaded.path.clone(), loaded.thumb.dimensions);
                 self.state.thumbnails.insert(loaded.path, handle);
                 self.state.disk_cache_bytes = self.state.disk_cache.total_bytes();
+                if self.state.in_viewer {
+                    return self.schedule_filmstrip_thumbnails();
+                }
             }
-            Message::ThumbnailLoaded(None) => {}
+            Message::ThumbnailLoaded(None) => {
+                if self.state.in_viewer {
+                    return self.schedule_filmstrip_thumbnails();
+                }
+            }
             Message::GallerySelectItem(idx, path) => {
                 self.state.selection.select_single(idx, path);
             }
@@ -630,6 +670,13 @@ impl TiyaPhotosApp {
                     ));
                     self.state.active_image_dimensions = loaded.dimensions;
                     self.state.active_photo = Some(loaded);
+                    let t = self.state.viewer_session.transform;
+                    if t.rotation_quarters.rem_euclid(4) != 0
+                        || t.flip_horizontal
+                        || t.flip_vertical
+                    {
+                        self.rebuild_viewer_transformed_handle();
+                    }
                     self.state.viewer_error = None;
                     if self.state.in_editor {
                         if let Some(photo) = &self.state.active_photo {
@@ -793,10 +840,12 @@ impl TiyaPhotosApp {
             Message::ViewerRotateLeft => {
                 self.state.viewer_session.transform.rotate_left();
                 self.state.viewer_session.target_transform.rotate_left();
+                self.rebuild_viewer_transformed_handle();
             }
             Message::ViewerRotateRight => {
                 self.state.viewer_session.transform.rotate_right();
                 self.state.viewer_session.target_transform.rotate_right();
+                self.rebuild_viewer_transformed_handle();
             }
             Message::ViewerFlipHorizontal => {
                 self.state.viewer_session.transform.toggle_flip_horizontal();
@@ -804,6 +853,7 @@ impl TiyaPhotosApp {
                     .viewer_session
                     .target_transform
                     .toggle_flip_horizontal();
+                self.rebuild_viewer_transformed_handle();
             }
             Message::ViewerFlipVertical => {
                 self.state.viewer_session.transform.toggle_flip_vertical();
@@ -811,6 +861,7 @@ impl TiyaPhotosApp {
                     .viewer_session
                     .target_transform
                     .toggle_flip_vertical();
+                self.rebuild_viewer_transformed_handle();
             }
             Message::ViewerToggleSlideshow => {
                 self.state.viewer_session.slideshow_active =

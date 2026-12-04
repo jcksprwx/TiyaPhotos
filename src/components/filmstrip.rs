@@ -2,19 +2,28 @@ use crate::messages::Message;
 use crate::state::AppState;
 use crate::theme::TiyaTokens;
 use iced::border::Radius;
-use iced::widget::{button, container, image as iced_image, row, text, tooltip};
+use iced::widget::{button, container, image as iced_image, row, scrollable, text, tooltip};
 use iced::{Alignment, Background, Border, Color, ContentFit, Element, Length, Shadow, Vector};
 
-pub fn render_filmstrip(state: &AppState, tokens: TiyaTokens) -> Element<'_, Message> {
+pub fn render_filmstrip(
+    state: &AppState,
+    tokens: TiyaTokens,
+    hud_progress: f32,
+) -> Element<'_, Message> {
     let session = &state.viewer_session;
-    let mut strip = row![].spacing(6).align_y(Alignment::Center);
-    let start = session.current_index.saturating_sub(8);
-    let end = (session.current_index + 9).min(session.items.len());
+    let mut strip = row![].spacing(4).align_y(Alignment::Center);
+    let start = session.current_index.saturating_sub(60);
+    let end = (session.current_index + 61).min(session.items.len());
+
+    let dock_alpha = 0.16 + 0.72 * hud_progress;
+    let dock_border_alpha = 0.06 + 0.10 * hud_progress;
+    let item_bg_alpha = 0.22 + 0.64 * hud_progress;
+    let item_border_alpha = 0.08 + 0.08 * hud_progress;
 
     for idx in start..end {
         let path = &session.items[idx];
         let active = idx == session.current_index;
-        let thumb_px = if active { 52.0 } else { 44.0 };
+        let thumb_px = if active { 38.0 } else { 32.0 };
         let btn_px = thumb_px + 4.0;
         let name = path
             .file_name()
@@ -34,7 +43,7 @@ pub fn render_filmstrip(state: &AppState, tokens: TiyaTokens) -> Element<'_, Mes
                     .and_then(|e| e.to_str())
                     .unwrap_or("IMG")
                     .to_ascii_uppercase();
-                container(text(ext).size(9).color(tokens.text_secondary))
+                container(text(ext).size(8).color(tokens.text_secondary))
                     .center_x(Length::Fixed(thumb_px))
                     .center_y(Length::Fixed(thumb_px))
                     .into()
@@ -47,30 +56,38 @@ pub fn render_filmstrip(state: &AppState, tokens: TiyaTokens) -> Element<'_, Mes
             .style(move |_t, status| {
                 let is_hovered = matches!(status, button::Status::Hovered);
                 let border_color = if active {
-                    tokens.accent
+                    Color {
+                        a: 0.45 + 0.55 * hud_progress,
+                        ..tokens.accent
+                    }
                 } else if is_hovered {
-                    Color::from_rgba8(255, 255, 255, 0.72)
+                    Color::from_rgba(1.0, 1.0, 1.0, 0.80)
                 } else {
-                    Color::from_rgba8(255, 255, 255, 0.14)
+                    Color::from_rgba(1.0, 1.0, 1.0, item_border_alpha)
                 };
-                let shadow = if active || is_hovered {
+                let shadow = if (active && hud_progress > 0.2) || is_hovered {
                     Shadow {
                         color: if active {
                             Color {
-                                a: 0.45,
+                                a: 0.42 * hud_progress,
                                 ..tokens.accent
                             }
                         } else {
                             Color::from_rgba8(0, 0, 0, 0.45)
                         },
                         offset: Vector::new(0.0, 2.0),
-                        blur_radius: 10.0,
+                        blur_radius: 8.0,
                     }
                 } else {
                     Shadow::default()
                 };
                 button::Style {
-                    background: Some(Background::Color(Color::from_rgba8(14, 17, 26, 0.86))),
+                    background: Some(Background::Color(Color::from_rgba(
+                        0.055,
+                        0.067,
+                        0.102,
+                        if is_hovered { 0.90 } else { item_bg_alpha },
+                    ))),
                     text_color: Color::WHITE,
                     border: Border {
                         color: border_color,
@@ -81,7 +98,7 @@ pub fn render_filmstrip(state: &AppState, tokens: TiyaTokens) -> Element<'_, Mes
                         } else {
                             1.0
                         },
-                        radius: Radius::from(10.0),
+                        radius: Radius::from(8.0),
                     },
                     shadow,
                     ..Default::default()
@@ -111,17 +128,33 @@ pub fn render_filmstrip(state: &AppState, tokens: TiyaTokens) -> Element<'_, Mes
         );
     }
 
-    container(strip)
-        .padding([6, 12])
-        .style(|_t| container::Style {
-            background: Some(Background::Color(Color::from_rgba8(12, 14, 22, 0.86))),
+    let scroll = scrollable(
+        container(strip)
+            .width(Length::Shrink)
+            .center_x(Length::Fill),
+    )
+    .direction(scrollable::Direction::Horizontal(
+        scrollable::Scrollbar::new().width(3).scroller_width(3),
+    ))
+    .width(Length::Fill);
+
+    container(scroll)
+        .width(Length::Fill)
+        .padding([5, 10])
+        .style(move |_t| container::Style {
+            background: Some(Background::Color(Color::from_rgba(
+                0.047,
+                0.055,
+                0.086,
+                dock_alpha,
+            ))),
             border: Border {
-                color: Color::from_rgba8(255, 255, 255, 0.14),
+                color: Color::from_rgba(1.0, 1.0, 1.0, dock_border_alpha),
                 width: 1.0,
-                radius: Radius::from(16.0),
+                radius: Radius::from(14.0),
             },
             shadow: Shadow {
-                color: Color::from_rgba8(0, 0, 0, 0.45),
+                color: Color::from_rgba(0.0, 0.0, 0.0, 0.45 * hud_progress),
                 offset: Vector::new(0.0, 8.0),
                 blur_radius: 24.0,
             },
