@@ -274,13 +274,12 @@ pub async fn decode_photo_async(
     Ok(result)
 }
 
-/// Preload adjacent images into `MemoryImageCache` concurrently, cancellable on rapid navigation.
+/// Preload adjacent images into `MemoryImageCache` sequentially, cancellable on rapid navigation.
 pub async fn preload_paths_async(
     paths: Vec<PathBuf>,
     cache: Arc<MemoryImageCache>,
     cancel: CancellationToken,
 ) {
-    let mut set = tokio::task::JoinSet::new();
     for path in paths {
         if cancel.is_cancelled() {
             break;
@@ -290,7 +289,7 @@ pub async fn preload_paths_async(
         }
         let c = Arc::clone(&cache);
         let tok = cancel.clone();
-        set.spawn_blocking(move || {
+        let _ = tokio::task::spawn_blocking(move || {
             if tok.is_cancelled() {
                 return;
             }
@@ -304,12 +303,7 @@ pub async fn preload_paths_async(
                     );
                 }
             }
-        });
-    }
-    while let Some(_) = set.join_next().await {
-        if cancel.is_cancelled() {
-            set.abort_all();
-            break;
-        }
+        })
+        .await;
     }
 }

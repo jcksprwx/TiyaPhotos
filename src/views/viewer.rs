@@ -194,7 +194,9 @@ impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
 
         // Draw outgoing photo during Next/Prev slide for a smooth cross-slide dissolve
         if let Some((prev_handle, prev_dims, prev_fit)) = self.prev_snapshot {
-            if self.open_progress < 1.0
+            let is_distinct = self.handle.is_none_or(|h| h != prev_handle);
+            if is_distinct
+                && self.open_progress < 1.0
                 && matches!(
                     self.transition,
                     ViewerTransition::SlideNext | ViewerTransition::SlidePrev
@@ -211,7 +213,9 @@ impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
                     let pw = prev_dims.width.max(1) as f32;
                     let ph = prev_dims.height.max(1) as f32;
                     let p_zoom = if *prev_fit {
-                        (bounds.width / pw).min(bounds.height / ph).min(1.0)
+                        ((bounds.width * 0.80) / pw)
+                            .min((bounds.height * 0.78) / ph)
+                            .min(1.0)
                     } else {
                         self.transform.zoom
                     };

@@ -143,7 +143,9 @@ impl Default for AppState {
         let settings = load_settings_from(&default_settings_path());
         #[cfg(test)]
         let settings = UserSettings::default();
-        let cache_bytes = (settings.cache_max_mb as usize).saturating_mul(1024 * 1024);
+        let cache_bytes = (settings.cache_max_mb as usize)
+            .saturating_mul(1024 * 1024)
+            .min(256 * 1024 * 1024);
         let disk_cache = Arc::new(DiskThumbnailCache::new(default_disk_cache_dir()));
         let disk_cache_bytes = disk_cache.total_bytes();
         Self {

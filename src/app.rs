@@ -90,7 +90,7 @@ impl TiyaPhotosApp {
         is_full_res: bool,
     ) {
         if !self.state.viewer_handle_cache.contains_key(&path) {
-            if self.state.viewer_handle_order.len() >= 16 {
+            if self.state.viewer_handle_order.len() >= 6 {
                 if let Some(old) = self.state.viewer_handle_order.pop_front() {
                     self.state.viewer_handle_cache.remove(&old);
                 }
@@ -132,18 +132,17 @@ impl TiyaPhotosApp {
             (dims, rgba)
         };
         let handle = iced_image::Handle::from_rgba(dims.width, dims.height, rgba);
-        let path = photo.path.clone();
         self.state.active_is_full_res = true;
         self.state.active_image_dimensions = dims;
-        self.state.active_image_handle = Some(handle.clone());
-        self.cache_viewer_handle(path, handle, dims, true);
+        self.state.active_image_handle = Some(handle);
     }
 
     fn schedule_neighbor_preload(&mut self) -> Task<Message> {
         if let Some(prev) = self.state.preload_cancel.take() {
             prev.cancel();
         }
-        let neighbors = self.state.viewer_session.preload_neighbors();
+        let mut neighbors = self.state.viewer_session.preload_neighbors();
+        neighbors.truncate(2);
         if neighbors.is_empty() {
             return Task::none();
         }
@@ -251,9 +250,10 @@ impl TiyaPhotosApp {
             return Task::none();
         }
         let center = session.current_index.min(len - 1);
-        let mut ordered = Vec::with_capacity(len);
+        let max_offset = 16usize.min(len);
+        let mut ordered = Vec::with_capacity(max_offset * 2 + 1);
         ordered.push(center);
-        for offset in 1..len {
+        for offset in 1..=max_offset {
             if center + offset < len {
                 ordered.push(center + offset);
             }
