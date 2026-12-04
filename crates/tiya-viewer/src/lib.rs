@@ -199,22 +199,26 @@ impl ViewerSession {
         }
     }
 
-    /// Returns adjacent paths `(prev, next)` to preload in background.
+    /// Returns adjacent paths (`+1, -1, +2, -2`) to preload in background.
     pub fn preload_neighbors(&self) -> Vec<PathBuf> {
-        if self.items.len() <= 1 {
+        let len = self.items.len();
+        if len <= 1 {
             return Vec::new();
         }
-        let next_idx = (self.current_index + 1) % self.items.len();
-        let prev_idx = if self.current_index == 0 {
-            self.items.len() - 1
-        } else {
-            self.current_index - 1
+        let mut out = Vec::with_capacity(4);
+        let mut push_unique = |idx: usize| {
+            let p = &self.items[idx];
+            if idx != self.current_index && !out.contains(p) {
+                out.push(p.clone());
+            }
         };
-        if prev_idx == next_idx {
-            vec![self.items[next_idx].clone()]
-        } else {
-            vec![self.items[next_idx].clone(), self.items[prev_idx].clone()]
+        for offset in 1..=2 {
+            let next_idx = (self.current_index + offset) % len;
+            let prev_idx = (self.current_index + len - (offset % len)) % len;
+            push_unique(next_idx);
+            push_unique(prev_idx);
         }
+        out
     }
 }
 

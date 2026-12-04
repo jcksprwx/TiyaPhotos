@@ -14,7 +14,7 @@ use iced::{Element, Subscription, Task, Theme};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-use tiya_core::CancellationToken;
+use tiya_core::{CancellationToken, Dimensions};
 use tiya_database::Database;
 use tiya_editor::{
     apply_adjustments, export_rgba_to_path, make_editor_preview, transform_rgba, EditHistory,
@@ -80,6 +80,23 @@ impl TiyaPhotosApp {
             },
             |_| Message::AnimationTick,
         )
+    }
+
+    fn cache_viewer_handle(
+        &mut self,
+        path: PathBuf,
+        handle: iced_image::Handle,
+        dims: Dimensions,
+    ) {
+        if !self.state.viewer_handle_cache.contains_key(&path) {
+            if self.state.viewer_handle_order.len() >= 16 {
+                if let Some(old) = self.state.viewer_handle_order.pop_front() {
+                    self.state.viewer_handle_cache.remove(&old);
+                }
+            }
+            self.state.viewer_handle_order.push_back(path.clone());
+        }
+        self.state.viewer_handle_cache.insert(path, (handle, dims));
     }
 
     fn rebuild_viewer_transformed_handle(&mut self) {
@@ -204,16 +221,31 @@ impl TiyaPhotosApp {
         }
 
         let mut need_preview = false;
-        if let Some(cached) = self.state.memory_cache.get_decoded(&path) {
+        if let Some((cached_handle, cached_dims)) =
+            self.state.viewer_handle_cache.get(&path).cloned()
+        {
+            let fit = ViewportTransform::fit_zoom(cached_dims, (1100.0, 700.0));
+            let mut t = ViewportTransform::default();
+            t.zoom = fit;
+            self.state.viewer_session.snap_transform(t);
+            self.state.active_image_handle = Some(cached_handle);
+            self.state.active_image_dimensions = cached_dims;
+            self.state.viewer_preview_path = Some(path.clone());
+            self.state.viewer_open_progress = 0.0;
+            self.state.viewer_open_started = Some(std::time::Instant::now());
+            self.state.viewer_last_frame = Some(std::time::Instant::now());
+        } else if let Some(cached) = self.state.memory_cache.get_decoded(&path) {
             let fit = ViewportTransform::fit_zoom(cached.dimensions, (1100.0, 700.0));
             let mut t = ViewportTransform::default();
             t.zoom = fit;
             self.state.viewer_session.snap_transform(t);
-            self.state.active_image_handle = Some(iced_image::Handle::from_rgba(
+            let handle = iced_image::Handle::from_rgba(
                 cached.dimensions.width,
                 cached.dimensions.height,
                 cached.rgba8.as_ref().clone(),
-            ));
+            );
+            self.cache_viewer_handle(path.clone(), handle.clone(), cached.dimensions);
+            self.state.active_image_handle = Some(handle);
             self.state.active_image_dimensions = cached.dimensions;
             self.state.viewer_preview_path = Some(path.clone());
             self.state.viewer_open_progress = 0.0;
@@ -433,6 +465,10 @@ impl TiyaPhotosApp {
             }
             Message::Navigate(section) => {
                 self.state.in_viewer = false;
+                if self.state.active_section != section {
+                    self.state.section_anim_started = Some(std::time::Instant::now());
+                    self.state.section_anim_progress = 0.0;
+                }
                 self.state.active_section = section;
                 if section == NavSection::RecentlyViewed {
                     if let Some(db) = self.state.db.clone() {
@@ -666,11 +702,17 @@ impl TiyaPhotosApp {
                         self.state.viewer_last_frame = Some(std::time::Instant::now());
                     }
                     self.state.viewer_preview_path = Some(loaded.path.clone());
-                    self.state.active_image_handle = Some(iced_image::Handle::from_rgba(
+                    let handle = iced_image::Handle::from_rgba(
                         loaded.dimensions.width,
                         loaded.dimensions.height,
                         loaded.rgba8.as_ref().clone(),
-                    ));
+                    );
+                    self.cache_viewer_handle(
+                        loaded.path.clone(),
+                        handle.clone(),
+                        loaded.dimensions,
+                    );
+                    self.state.active_image_handle = Some(handle);
                     self.state.active_image_dimensions = loaded.dimensions;
                     self.state.active_photo = Some(loaded);
                     let t = self.state.viewer_session.transform;
@@ -1091,15 +1133,23 @@ impl TiyaPhotosApp {
 
                 if let Some(app_started) = self.state.app_open_started {
                     let elapsed = now.duration_since(app_started).as_secs_f32();
-                    self.state.app_open_progress = (elapsed / 0.24).min(1.0);
+                    self.state.app_open_progress = (elapsed / 0.16).min(1.0);
                     if self.state.app_open_progress >= 1.0 {
                         self.state.app_open_started = None;
                     }
                 }
 
+                if let Some(sec_started) = self.state.section_anim_started {
+                    let elapsed = now.duration_since(sec_started).as_secs_f32();
+                    self.state.section_anim_progress = (elapsed / 0.15).min(1.0);
+                    if self.state.section_anim_progress >= 1.0 {
+                        self.state.section_anim_started = None;
+                    }
+                }
+
                 if let Some(close_started) = self.state.closing_started {
                     let elapsed = now.duration_since(close_started).as_secs_f32();
-                    let t = (elapsed / 0.18).min(1.0);
+                    let t = (elapsed / 0.13).min(1.0);
                     self.state.viewer_open_progress = 1.0 - t;
                     self.state.app_open_progress = 1.0 - t;
                     if t >= 1.0 {
@@ -1124,7 +1174,7 @@ impl TiyaPhotosApp {
                     self.state.viewer_session.step_smooth(dt);
                 }
 
-                let hud_step = dt.clamp(0.001, 0.05) / 0.16;
+                let hud_step = dt.clamp(0.001, 0.05) / 0.12;
                 if self.state.viewer_hud_hovered {
                     self.state.viewer_hud_progress =
                         (self.state.viewer_hud_progress + hud_step).min(1.0);
@@ -1135,7 +1185,11 @@ impl TiyaPhotosApp {
 
                 if let Some(started) = self.state.viewer_open_started {
                     let elapsed = now.duration_since(started).as_secs_f32();
-                    self.state.viewer_open_progress = (elapsed / 0.26).min(1.0);
+                    let dur = match self.state.viewer_transition {
+                        ViewerTransition::Zoom => 0.18,
+                        ViewerTransition::SlideNext | ViewerTransition::SlidePrev => 0.16,
+                    };
+                    self.state.viewer_open_progress = (elapsed / dur).min(1.0);
                     if self.state.viewer_open_progress >= 1.0 {
                         self.state.viewer_open_started = None;
                         self.state.prev_viewer_snapshot = None;
@@ -1147,6 +1201,7 @@ impl TiyaPhotosApp {
 
                 if self.state.viewer_open_progress >= 1.0
                     && self.state.app_open_progress >= 1.0
+                    && self.state.section_anim_progress >= 1.0
                     && self.state.viewer_session.is_settled()
                 {
                     self.state.viewer_last_frame = None;
@@ -1230,6 +1285,7 @@ impl TiyaPhotosApp {
             || (!self.state.viewer_hud_hovered && self.state.viewer_hud_progress > 0.0);
 
         if self.state.app_open_progress < 1.0
+            || self.state.section_anim_progress < 1.0
             || self.state.closing_started.is_some()
             || (self.state.in_viewer
                 && (self.state.viewer_open_progress < 1.0

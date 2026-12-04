@@ -2,7 +2,7 @@ use crate::services::updater::UpdateInfo;
 use crate::services::{default_disk_cache_dir, LoadedPhoto};
 use crate::settings::{default_settings_path, load_settings_from, UserSettings};
 use iced::widget::image as iced_image;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tiya_cache::{DiskThumbnailCache, MemoryImageCache};
@@ -111,8 +111,12 @@ pub struct AppState {
     pub active_photo: Option<LoadedPhoto>,
     pub active_image_handle: Option<iced_image::Handle>,
     pub active_image_dimensions: Dimensions,
+    pub viewer_handle_cache: HashMap<PathBuf, (iced_image::Handle, Dimensions)>,
+    pub viewer_handle_order: VecDeque<PathBuf>,
     pub prev_viewer_snapshot: Option<(iced_image::Handle, Dimensions, bool)>,
     pub viewer_preview_path: Option<PathBuf>,
+    pub section_anim_started: Option<std::time::Instant>,
+    pub section_anim_progress: f32,
     pub viewer_backdrop_handle: Option<iced_image::Handle>,
     pub active_anim_frame: usize,
     pub viewer_open_progress: f32,
@@ -180,8 +184,12 @@ impl Default for AppState {
             active_photo: None,
             active_image_handle: None,
             active_image_dimensions: Dimensions::new(1, 1),
+            viewer_handle_cache: HashMap::new(),
+            viewer_handle_order: VecDeque::new(),
             prev_viewer_snapshot: None,
             viewer_preview_path: None,
+            section_anim_started: None,
+            section_anim_progress: 1.0,
             viewer_backdrop_handle: None,
             active_anim_frame: 0,
             viewer_open_progress: 1.0,

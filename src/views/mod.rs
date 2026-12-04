@@ -40,7 +40,26 @@ pub fn render_shell(state: &AppState) -> Element<'_, Message> {
             | NavSection::Trash => gallery::render_gallery(state.active_section, state, tokens),
         };
 
-        let main_area = container(column![header, rule::horizontal(1), body].spacing(12))
+        let body_el: Element<'_, Message> = if state.section_anim_progress < 1.0 {
+            let fade_alpha = 0.35 * (1.0 - ease_out_cubic(state.section_anim_progress)).clamp(0.0, 1.0);
+            let veil = container(Space::new().width(Length::Fill).height(Length::Fill))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(move |_t| container::Style {
+                    background: Some(Background::Color(Color::from_rgba(
+                        0.027, 0.035, 0.063, fade_alpha,
+                    ))),
+                    ..Default::default()
+                });
+            stack![body, veil]
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into()
+        } else {
+            body
+        };
+
+        let main_area = container(column![header, rule::horizontal(1), body_el].spacing(12))
             .width(Length::Fill)
             .height(Length::Fill);
 
