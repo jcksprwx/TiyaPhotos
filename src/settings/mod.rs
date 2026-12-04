@@ -6,6 +6,13 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tiya_viewer::ViewerBackground;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum UpdateChannel {
+    #[default]
+    Stable,
+    Beta,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UserSettings {
@@ -15,6 +22,7 @@ pub struct UserSettings {
     pub cache_max_mb: u64,
     pub slideshow_interval_secs: u64,
     pub viewer_background: ViewerBackground,
+    pub update_channel: UpdateChannel,
 }
 
 impl Default for UserSettings {
@@ -26,6 +34,7 @@ impl Default for UserSettings {
             cache_max_mb: 1024,
             slideshow_interval_secs: 4,
             viewer_background: ViewerBackground::DarkBlur,
+            update_channel: UpdateChannel::Stable,
         }
     }
 }
@@ -68,6 +77,7 @@ mod tests {
             cache_max_mb: 2048,
             slideshow_interval_secs: 7,
             viewer_background: ViewerBackground::Checkerboard,
+            update_channel: UpdateChannel::Beta,
         };
         save_settings_to(&path, &custom);
         let loaded = load_settings_from(&path);
@@ -77,6 +87,7 @@ mod tests {
         assert_eq!(loaded.cache_max_mb, 2048);
         assert_eq!(loaded.slideshow_interval_secs, 7);
         assert_eq!(loaded.viewer_background, ViewerBackground::Checkerboard);
+        assert_eq!(loaded.update_channel, UpdateChannel::Beta);
 
         let _ = std::fs::remove_file(&path);
     }

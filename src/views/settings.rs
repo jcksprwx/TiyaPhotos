@@ -1,5 +1,6 @@
 use crate::messages::Message;
 use crate::services::updater::CURRENT_VERSION;
+use crate::settings::UpdateChannel;
 use crate::state::AppState;
 use crate::theme::{card_container_style, pill_button_style, AccentColor, ThemeMode, TiyaTokens};
 use iced::widget::{button, column, container, row, scrollable, slider, text, Space};
@@ -134,6 +135,20 @@ pub fn render_settings(state: &AppState, tokens: TiyaTokens) -> Element<'_, Mess
         .width(Length::Fill)
         .style(move |_t| card_container_style(tokens));
 
+    let channel_row = row![
+        text("Update Channel:").size(12).color(tokens.text_secondary),
+        button(text("Stable").size(12))
+            .padding([6, 12])
+            .style(move |_t, st| pill_button_style(tokens, s.update_channel == UpdateChannel::Stable, st))
+            .on_press(Message::SetUpdateChannel(UpdateChannel::Stable)),
+        button(text("Beta").size(12))
+            .padding([6, 12])
+            .style(move |_t, st| pill_button_style(tokens, s.update_channel == UpdateChannel::Beta, st))
+            .on_press(Message::SetUpdateChannel(UpdateChannel::Beta)),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+
     let mut update_row = row![
         button(
             text(if state.is_checking_update {
@@ -150,12 +165,17 @@ pub fn render_settings(state: &AppState, tokens: TiyaTokens) -> Element<'_, Mess
     .spacing(8);
 
     if let Some(info) = &state.available_update {
+        let tag_label = if info.is_prerelease {
+            format!("{} (Beta)", info.latest_version)
+        } else {
+            info.latest_version.clone()
+        };
         update_row = update_row.push(
             button(
                 text(if state.is_downloading_update {
                     "Downloading & Restarting...".to_string()
                 } else {
-                    format!("Update & Restart ({})", info.latest_version)
+                    format!("Update & Restart ({tag_label})")
                 })
                 .size(12),
             )
@@ -172,6 +192,7 @@ pub fn render_settings(state: &AppState, tokens: TiyaTokens) -> Element<'_, Mess
         ))
         .size(12)
         .color(tokens.text_secondary),
+        channel_row,
         update_row,
     ]
     .spacing(10);

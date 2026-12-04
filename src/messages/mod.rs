@@ -1,5 +1,6 @@
 use crate::services::updater::UpdateInfo;
 use crate::services::{LoadedPhoto, LoadedThumbnail};
+use crate::settings::UpdateChannel;
 use crate::state::NavSection;
 use crate::theme::{AccentColor, ThemeMode};
 use std::path::PathBuf;
@@ -100,6 +101,7 @@ pub enum Message {
     WindowOpened(iced::window::Id),
     ViewerFrameTick(std::time::Instant),
     // Auto-update
+    SetUpdateChannel(UpdateChannel),
     CheckForUpdates,
     UpdateCheckFinished(Result<Option<UpdateInfo>, String>),
     DownloadAndInstallUpdate,

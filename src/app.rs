@@ -4,7 +4,7 @@ use crate::services::{
     decode_photo_async, decode_preview_async, default_database_path, discover_folder_images,
     load_thumbnail_async, preload_paths_async, scan_folder_async, start_folder_watcher,
 };
-use crate::settings::{default_settings_path, save_settings_to, UserSettings};
+use crate::settings::{default_settings_path, save_settings_to, UpdateChannel, UserSettings};
 use crate::state::{AppState, CloseTarget, NavSection, ViewerTransition};
 use chrono::Utc;
 use iced::keyboard;
@@ -51,7 +51,10 @@ impl TiyaPhotosApp {
         let backdrop_task = window::oldest().and_then(|id| {
             window::raw_id::<Message>(id).map(Message::ApplyBackdrop)
         });
-        let update_task = Task::perform(check_for_updates(), Message::UpdateCheckFinished);
+        let update_task = Task::perform(
+            check_for_updates(app.state.settings.update_channel),
+            Message::UpdateCheckFinished,
+        );
 
         let open_task = if let Some(path) = launch_args.initial_path {
             app.open_path(path)
@@ -1149,15 +1152,32 @@ impl TiyaPhotosApp {
                     self.state.viewer_last_frame = None;
                 }
             }
+            Message::SetUpdateChannel(channel) => {
+                self.state.settings.update_channel = channel;
+                self.state.available_update = None;
+                self.state.update_status = Some(match channel {
+                    UpdateChannel::Stable => "Switched to Stable channel.".into(),
+                    UpdateChannel::Beta => {
+                        "Switched to Beta channel (includes pre-releases).".into()
+                    }
+                });
+                save_settings_to(&default_settings_path(), &self.state.settings);
+                return self.persist_settings();
+            }
             Message::CheckForUpdates => {
                 self.state.is_checking_update = true;
-                self.state.update_status = Some("Checking GitHub for updates...".into());
-                return Task::perform(check_for_updates(), Message::UpdateCheckFinished);
+                let channel = self.state.settings.update_channel;
+                self.state.update_status = Some(match channel {
+                    UpdateChannel::Stable => "Checking GitHub for stable updates...".into(),
+                    UpdateChannel::Beta => "Checking GitHub for beta & stable updates...".into(),
+                });
+                return Task::perform(check_for_updates(channel), Message::UpdateCheckFinished);
             }
             Message::UpdateCheckFinished(Ok(Some(info))) => {
                 self.state.is_checking_update = false;
+                let kind = if info.is_prerelease { "Beta" } else { "Stable" };
                 self.state.update_status = Some(format!(
-                    "Update {} available! Click Update & Restart to install.",
+                    "{kind} update {} available! Click Update & Restart to install.",
                     info.latest_version
                 ));
                 self.state.available_update = Some(info);

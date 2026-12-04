@@ -62,6 +62,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           name: "Tiya Photos ${{ github.ref_name }}"
+          prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
           files: |
             artifacts/setup-x64/**/TiyaPhotos-Setup-x64.exe
