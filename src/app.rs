@@ -264,7 +264,7 @@ impl TiyaPhotosApp {
 
         let mut tasks = Vec::new();
         for idx in ordered {
-            if self.state.pending_thumbnails.len() >= 20 || tasks.len() >= 16 {
+            if self.state.pending_thumbnails.len() >= 4 || tasks.len() >= 4 {
                 break;
             }
             let path = &session.items[idx];
@@ -1365,10 +1365,14 @@ impl TiyaPhotosApp {
                     let idx = items.iter().position(|p| p == &path).unwrap_or(0);
                     self.state.viewer_session.items = items;
                     self.state.viewer_session.current_index = idx;
-                    return Task::batch([
-                        self.schedule_filmstrip_thumbnails(),
-                        self.schedule_neighbor_preload(),
-                    ]);
+                    // Defer background thumbnail/neighbor work until the active first photo finishes decoding
+                    // so the initial photo gets 100% of CPU & disk I/O.
+                    if self.state.active_photo.is_some() {
+                        return Task::batch([
+                            self.schedule_filmstrip_thumbnails(),
+                            self.schedule_neighbor_preload(),
+                        ]);
+                    }
                 }
             }
             Message::WindowOpened(id) => {

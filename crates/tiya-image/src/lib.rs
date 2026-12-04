@@ -74,20 +74,35 @@ pub fn decode_path(path: &Path) -> TiyaResult<DecodedImage> {
     decode_bytes(&bytes, Some(path))
 }
 
-/// Decode a thumbnail-sized image from disk (uses embedded WIC thumbnail/scaler for HEIC/AVIF).
+/// Decode a thumbnail-sized image from disk (uses WIC thumbnail/scaler for native raster formats).
 pub fn decode_thumbnail(path: &Path, max_dim: u32) -> TiyaResult<DecodedImage> {
-    if let Some(format) = probe_format(path).filter(|f| matches!(f, ImageFormat::Heic | ImageFormat::Avif)) {
+    if let Some(format) = probe_format(path).filter(|f| {
+        matches!(
+            f,
+            ImageFormat::Jpeg
+                | ImageFormat::Png
+                | ImageFormat::Bmp
+                | ImageFormat::Tiff
+                | ImageFormat::Ico
+                | ImageFormat::Heic
+                | ImageFormat::Avif
+        )
+    }) {
         if is_format_supported(format) {
-            return decoders::decode_wic_thumbnail_path(path, format, max_dim);
+            if let Ok(img) = decoders::decode_wic_thumbnail_path(path, format, max_dim) {
+                return Ok(img);
+            }
         }
     }
     decode_path(path)
 }
 
-/// Extract an embedded fast preview (e.g., HEIC/AVIF, PSD, or Camera RAW thumbnail) if available.
+/// Extract an embedded fast preview (e.g., JPEG/HEIC/AVIF, PSD, or Camera RAW thumbnail) if available.
 pub fn decode_embedded_preview(path: &Path) -> Option<DecodedImage> {
     let format = probe_format(path)?;
-    if matches!(format, ImageFormat::Heic | ImageFormat::Avif) && is_format_supported(format) {
+    if matches!(format, ImageFormat::Jpeg | ImageFormat::Heic | ImageFormat::Avif)
+        && is_format_supported(format)
+    {
         return decoders::decode_wic_preview_path(path, format);
     }
     if format == ImageFormat::Psd {

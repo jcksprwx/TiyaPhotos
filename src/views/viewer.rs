@@ -231,7 +231,11 @@ impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
                     0.82 + 0.18 * eased,
                     0.0,
                     (1.0 - eased) * 16.0,
-                    if self.open_progress < 1.0 { eased } else { 1.0 },
+                    if self.open_progress < 1.0 {
+                        0.25 + 0.75 * eased
+                    } else {
+                        1.0
+                    },
                 ),
                 ViewerTransition::SlideNext => (
                     1.0,

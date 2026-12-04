@@ -17,6 +17,43 @@ fn exif_orientation_from_bytes(bytes: &[u8]) -> u32 {
         .unwrap_or(1)
 }
 
+#[cfg(windows)]
+fn exif_orientation_from_path(path: &std::path::Path) -> u32 {
+    let Ok(file) = std::fs::File::open(path) else {
+        return 1;
+    };
+    let mut reader = std::io::BufReader::new(file);
+    let Ok(exif_data) = exif::Reader::new().read_from_container(&mut reader) else {
+        return 1;
+    };
+    exif_data
+        .get_field(exif::Tag::Orientation, exif::In::PRIMARY)
+        .and_then(|f| f.value.get_uint(0))
+        .unwrap_or(1)
+}
+
+#[cfg(windows)]
+fn apply_exif_orientation_decoded(decoded: DecodedImage, orientation: u32) -> DecodedImage {
+    if orientation <= 1 || orientation > 8 {
+        return decoded;
+    }
+    let Some(buf) = image::RgbaImage::from_raw(
+        decoded.dimensions.width,
+        decoded.dimensions.height,
+        decoded.rgba8.clone(),
+    ) else {
+        return decoded;
+    };
+    let rotated = apply_exif_orientation(image::DynamicImage::ImageRgba8(buf), orientation).to_rgba8();
+    let (w, h) = rotated.dimensions();
+    DecodedImage {
+        dimensions: Dimensions::new(w, h),
+        rgba8: rotated.into_raw(),
+        format: decoded.format,
+        frames: decoded.frames,
+    }
+}
+
 fn apply_exif_orientation(dyn_img: image::DynamicImage, orientation: u32) -> image::DynamicImage {
     match orientation {
         2 => dyn_img.fliph(),
@@ -582,11 +619,19 @@ pub fn decode_wic_thumbnail_path(
         };
 
         let scaled = scale_wic_source(factory, &source, max_dim)?;
-        wic_source_to_decoded(factory, &scaled, format)
+        let decoded = wic_source_to_decoded(factory, &scaled, format)?;
+        if matches!(format, ImageFormat::Jpeg | ImageFormat::Tiff) {
+            Ok(apply_exif_orientation_decoded(
+                decoded,
+                exif_orientation_from_path(path),
+            ))
+        } else {
+            Ok(decoded)
+        }
     })
 }
 
-/// Extract only the embedded HEIC/AVIF thumbnail for instant viewer preview (~2-5ms).
+/// Extract only the embedded HEIC/AVIF/JPEG thumbnail for instant viewer preview (~2-5ms).
 #[cfg(windows)]
 pub fn decode_wic_preview_path(
     path: &std::path::Path,
@@ -609,7 +654,15 @@ pub fn decode_wic_preview_path(
         if tw == 0 || th == 0 {
             return Err(TiyaError::Decode("Empty WIC thumbnail".into()));
         }
-        wic_source_to_decoded(factory, &thumb, format)
+        let decoded = wic_source_to_decoded(factory, &thumb, format)?;
+        if matches!(format, ImageFormat::Jpeg | ImageFormat::Tiff) {
+            Ok(apply_exif_orientation_decoded(
+                decoded,
+                exif_orientation_from_path(path),
+            ))
+        } else {
+            Ok(decoded)
+        }
     })
     .ok()
 }
