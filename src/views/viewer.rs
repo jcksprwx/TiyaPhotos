@@ -88,7 +88,8 @@ impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
                         let img_w = self.dimensions.width.max(1) as f32;
                         let img_h = self.dimensions.height.max(1) as f32;
                         let eff_zoom = if self.fit_to_window {
-                            let fit = (bounds.width / img_w).min(bounds.height / img_h);
+                            let fit = ((bounds.width * 0.80) / img_w)
+                                .min((bounds.height * 0.78) / img_h);
                             if self.is_preview { fit } else { fit.min(1.0) }
                         } else {
                             self.transform.zoom
@@ -256,7 +257,7 @@ impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
             let img_w = self.dimensions.width.max(1) as f32;
             let img_h = self.dimensions.height.max(1) as f32;
             let eff_zoom = if self.fit_to_window {
-                let fit = (bounds.width / img_w).min(bounds.height / img_h);
+                let fit = ((bounds.width * 0.80) / img_w).min((bounds.height * 0.78) / img_h);
                 if self.is_preview {
                     fit
                 } else {

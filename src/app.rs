@@ -192,9 +192,7 @@ impl TiyaPhotosApp {
     }
 
     fn open_path(&mut self, path: PathBuf) -> Task<Message> {
-        let items = discover_folder_images(&path);
-        let idx = items.iter().position(|p| p == &path).unwrap_or(0);
-        self.state.viewer_session = ViewerSession::from_items(items, idx);
+        self.state.viewer_session = ViewerSession::from_items(vec![path.clone()], 0);
         self.state.in_viewer = true;
         self.state.viewer_transition = ViewerTransition::Zoom;
         self.state.prev_viewer_snapshot = None;
@@ -202,8 +200,26 @@ impl TiyaPhotosApp {
         self.state.viewer_hud_hovered = false;
         self.state.viewer_hud_progress = 0.0;
 
+        let siblings_task = Task::perform(
+            {
+                let p = path.clone();
+                async move {
+                    let items = tokio::task::spawn_blocking(move || discover_folder_images(&p))
+                        .await
+                        .unwrap_or_default();
+                    (path, items)
+                }
+            },
+            |(p, items)| Message::FolderSiblingsDiscovered(p, items),
+        );
+
         let mark_task = if let Some(db) = self.state.db.clone() {
-            let p = path.clone();
+            let p = self
+                .state
+                .viewer_session
+                .current_path()
+                .map(PathBuf::from)
+                .unwrap_or_default();
             let now = Utc::now().timestamp();
             Task::perform(
                 async move {
@@ -220,7 +236,12 @@ impl TiyaPhotosApp {
         } else {
             Task::none()
         };
-        Task::batch([self.load_current_viewer_photo(), mark_task, fit_win])
+        Task::batch([
+            self.load_current_viewer_photo(),
+            siblings_task,
+            mark_task,
+            fit_win,
+        ])
     }
 
     fn schedule_filmstrip_thumbnails(&mut self) -> Task<Message> {
@@ -736,6 +757,13 @@ impl TiyaPhotosApp {
             }
             Message::OpenPhotoPath(None) => {}
             Message::PreviewDecoded(Some((path, dims, rgba))) => {
+                let handle = iced_image::Handle::from_rgba(dims.width, dims.height, rgba);
+                if !self.state.thumbnails.contains_key(&path) {
+                    self.state
+                        .thumbnail_dimensions
+                        .insert(path.clone(), dims);
+                    self.state.thumbnails.insert(path.clone(), handle.clone());
+                }
                 if self.state.viewer_session.current_path() == Some(path.as_path())
                     && self.state.viewer_preview_path.as_ref() != Some(&path)
                 {
@@ -746,8 +774,7 @@ impl TiyaPhotosApp {
                     self.state.viewer_open_progress = 0.0;
                     self.state.viewer_open_started = Some(std::time::Instant::now());
                     self.state.viewer_last_frame = Some(std::time::Instant::now());
-                    self.state.active_image_handle =
-                        Some(iced_image::Handle::from_rgba(dims.width, dims.height, rgba));
+                    self.state.active_image_handle = Some(handle);
                     self.state.active_image_dimensions = dims;
                     self.state.viewer_preview_path = Some(path);
                 }
@@ -1303,21 +1330,45 @@ impl TiyaPhotosApp {
                 return window::oldest().and_then(window::close);
             }
             Message::ApplyBackdrop(raw_hwnd) => {
-                // Capture blurred desktop backdrop BEFORE sizing borderless window over work area
+                if self.state.in_viewer {
+                    fit_window_to_work_area(raw_hwnd);
+                }
                 if self.state.in_viewer && self.state.viewer_backdrop_handle.is_none() {
                     if let Some((x, y, w, h)) = tiya_windows::list_monitors()
                         .into_iter()
                         .find(|m| m.is_primary)
                         .map(|m| (m.left, m.top, m.width, m.height))
                     {
-                        if let Some((bw, bh, rgba)) = capture_blurred_backdrop(x, y, w, h) {
-                            self.state.viewer_backdrop_handle =
-                                Some(iced_image::Handle::from_rgba(bw, bh, rgba));
-                        }
+                        return Task::perform(
+                            async move {
+                                tokio::task::spawn_blocking(move || {
+                                    capture_blurred_backdrop(x, y, w, h)
+                                })
+                                .await
+                                .ok()
+                                .flatten()
+                            },
+                            Message::BackdropReady,
+                        );
                     }
                 }
-                if self.state.in_viewer {
-                    fit_window_to_work_area(raw_hwnd);
+            }
+            Message::BackdropReady(Some((bw, bh, rgba))) => {
+                self.state.viewer_backdrop_handle =
+                    Some(iced_image::Handle::from_rgba(bw, bh, rgba));
+            }
+            Message::BackdropReady(None) => {}
+            Message::FolderSiblingsDiscovered(path, items) => {
+                if self.state.viewer_session.current_path() == Some(path.as_path())
+                    && !items.is_empty()
+                {
+                    let idx = items.iter().position(|p| p == &path).unwrap_or(0);
+                    self.state.viewer_session.items = items;
+                    self.state.viewer_session.current_index = idx;
+                    return Task::batch([
+                        self.schedule_filmstrip_thumbnails(),
+                        self.schedule_neighbor_preload(),
+                    ]);
                 }
             }
             Message::WindowOpened(id) => {

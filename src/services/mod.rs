@@ -213,7 +213,7 @@ pub async fn decode_photo_async(
         }
 
         if let Some(cached) = cache.get_decoded(&path) {
-            let disp = downscale_for_display(&cached.rgba8, cached.dimensions, 2048);
+            let disp = downscale_for_display(&cached.rgba8, cached.dimensions, 1440);
             let (display_dimensions, display_rgba8) = match disp {
                 Some((d, b)) => (d, Some(b)),
                 None => (cached.dimensions, None),
@@ -237,7 +237,7 @@ pub async fn decode_photo_async(
         }
 
         let disp = if decoded.frames.is_empty() {
-            downscale_for_display(&decoded.rgba8, decoded.dimensions, 2048)
+            downscale_for_display(&decoded.rgba8, decoded.dimensions, 1440)
         } else {
             None
         };

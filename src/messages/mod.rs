@@ -103,6 +103,8 @@ pub enum Message {
     WindowToggleMaximize,
     WindowClose,
     ApplyBackdrop(u64),
+    BackdropReady(Option<(u32, u32, Vec<u8>)>),
+    FolderSiblingsDiscovered(PathBuf, Vec<PathBuf>),
     WindowOpened(iced::window::Id),
     ViewerFrameTick(std::time::Instant),
     // Auto-update

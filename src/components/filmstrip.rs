@@ -2,7 +2,7 @@ use crate::messages::Message;
 use crate::state::AppState;
 use crate::theme::TiyaTokens;
 use iced::border::Radius;
-use iced::widget::{button, container, image as iced_image, row, scrollable, text, tooltip};
+use iced::widget::{button, container, image as iced_image, row, text, tooltip, Space};
 use iced::{Alignment, Background, Border, Color, ContentFit, Element, Length, Shadow, Vector};
 
 pub fn render_filmstrip(
@@ -12,18 +12,29 @@ pub fn render_filmstrip(
 ) -> Element<'_, Message> {
     let session = &state.viewer_session;
     let mut strip = row![].spacing(4).align_y(Alignment::Center);
-    let start = session.current_index.saturating_sub(60);
-    let end = (session.current_index + 61).min(session.items.len());
+    let len = session.items.len();
+    let center = if len == 0 {
+        0
+    } else {
+        session.current_index.min(len - 1)
+    };
+    let half: isize = 14;
 
     let dock_alpha = 0.16 + 0.72 * hud_progress;
     let dock_border_alpha = 0.06 + 0.10 * hud_progress;
     let item_bg_alpha = 0.22 + 0.64 * hud_progress;
     let item_border_alpha = 0.08 + 0.08 * hud_progress;
 
-    for idx in start..end {
+    for rel in -half..=half {
+        let target = center as isize + rel;
+        if target < 0 || target >= len as isize {
+            strip = strip.push(Space::new().width(Length::Fixed(36.0)).height(Length::Fixed(36.0)));
+            continue;
+        }
+        let idx = target as usize;
         let path = &session.items[idx];
-        let active = idx == session.current_index;
-        let thumb_px = if active { 38.0 } else { 32.0 };
+        let active = idx == center;
+        let thumb_px = if active { 42.0 } else { 32.0 };
         let btn_px = thumb_px + 4.0;
         let name = path
             .file_name()
@@ -37,6 +48,24 @@ pub fn render_filmstrip(
                     .height(Length::Fixed(thumb_px))
                     .content_fit(ContentFit::Cover)
                     .into()
+            } else if active {
+                if let Some(active_handle) = &state.active_image_handle {
+                    iced_image(active_handle.clone())
+                        .width(Length::Fixed(thumb_px))
+                        .height(Length::Fixed(thumb_px))
+                        .content_fit(ContentFit::Cover)
+                        .into()
+                } else {
+                    let ext = path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or("IMG")
+                        .to_ascii_uppercase();
+                    container(text(ext).size(8).color(tokens.text_secondary))
+                        .center_x(Length::Fixed(thumb_px))
+                        .center_y(Length::Fixed(thumb_px))
+                        .into()
+                }
             } else {
                 let ext = path
                     .extension()
@@ -57,7 +86,7 @@ pub fn render_filmstrip(
                 let is_hovered = matches!(status, button::Status::Hovered);
                 let border_color = if active {
                     Color {
-                        a: 0.45 + 0.55 * hud_progress,
+                        a: 0.65 + 0.35 * hud_progress,
                         ..tokens.accent
                     }
                 } else if is_hovered {
@@ -65,11 +94,11 @@ pub fn render_filmstrip(
                 } else {
                     Color::from_rgba(1.0, 1.0, 1.0, item_border_alpha)
                 };
-                let shadow = if (active && hud_progress > 0.2) || is_hovered {
+                let shadow = if active || is_hovered {
                     Shadow {
                         color: if active {
                             Color {
-                                a: 0.42 * hud_progress,
+                                a: 0.45 * (0.4 + 0.6 * hud_progress),
                                 ..tokens.accent
                             }
                         } else {
@@ -128,37 +157,31 @@ pub fn render_filmstrip(
         );
     }
 
-    let scroll = scrollable(
+    container(
         container(strip)
             .width(Length::Shrink)
             .center_x(Length::Fill),
     )
-    .direction(scrollable::Direction::Horizontal(
-        scrollable::Scrollbar::new().width(3).scroller_width(3),
-    ))
-    .width(Length::Fill);
-
-    container(scroll)
-        .width(Length::Fill)
-        .padding([5, 10])
-        .style(move |_t| container::Style {
-            background: Some(Background::Color(Color::from_rgba(
-                0.047,
-                0.055,
-                0.086,
-                dock_alpha,
-            ))),
-            border: Border {
-                color: Color::from_rgba(1.0, 1.0, 1.0, dock_border_alpha),
-                width: 1.0,
-                radius: Radius::from(14.0),
-            },
-            shadow: Shadow {
-                color: Color::from_rgba(0.0, 0.0, 0.0, 0.45 * hud_progress),
-                offset: Vector::new(0.0, 8.0),
-                blur_radius: 24.0,
-            },
-            ..Default::default()
-        })
-        .into()
+    .width(Length::Fill)
+    .padding([5, 10])
+    .style(move |_t| container::Style {
+        background: Some(Background::Color(Color::from_rgba(
+            0.047,
+            0.055,
+            0.086,
+            dock_alpha,
+        ))),
+        border: Border {
+            color: Color::from_rgba(1.0, 1.0, 1.0, dock_border_alpha),
+            width: 1.0,
+            radius: Radius::from(14.0),
+        },
+        shadow: Shadow {
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.45 * hud_progress),
+            offset: Vector::new(0.0, 8.0),
+            blur_radius: 24.0,
+        },
+        ..Default::default()
+    })
+    .into()
 }
