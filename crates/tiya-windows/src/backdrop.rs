@@ -51,6 +51,63 @@ pub fn fit_window_to_work_area(raw_hwnd: u64) -> Option<(i32, i32, i32, i32)> {
     None
 }
 
+/// Center and resize a borderless window to a clean windowed size inside the current monitor's work area.
+pub fn restore_windowed_bounds(
+    raw_hwnd: u64,
+    target_w: i32,
+    target_h: i32,
+) -> Option<(i32, i32, i32, i32)> {
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        use std::mem::size_of;
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::Graphics::Gdi::{
+            GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, HWND_TOP, SWP_FRAMECHANGED, SWP_SHOWWINDOW,
+        };
+
+        if raw_hwnd == 0 {
+            return None;
+        }
+        let hwnd = HWND(raw_hwnd as *mut c_void);
+
+        unsafe {
+            let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let mut info = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if GetMonitorInfoW(hmon, &mut info).as_bool() {
+                let r = info.rcWork;
+                let work_w = (r.right - r.left).max(640);
+                let work_h = (r.bottom - r.top).max(480);
+                let w = target_w.min((work_w as f32 * 0.85) as i32).max(640);
+                let h = target_h.min((work_h as f32 * 0.85) as i32).max(480);
+                let x = r.left + (work_w - w) / 2;
+                let y = r.top + (work_h - h) / 2;
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOP),
+                    x,
+                    y,
+                    w,
+                    h,
+                    SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+                );
+                return Some((x, y, w, h));
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (raw_hwnd, target_w, target_h);
+    }
+    None
+}
+
 /// Capture the desktop region `(x, y, w, h)`, downsample, blur, and darken it into an RGBA8
 /// frosted-glass backdrop so `wgpu` DX12 renders a true dark-blurred transparent look.
 pub fn capture_blurred_backdrop(x: i32, y: i32, w: i32, h: i32) -> Option<(u32, u32, Vec<u8>)> {

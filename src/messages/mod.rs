@@ -104,6 +104,8 @@ pub enum Message {
     WindowClose,
     ApplyBackdrop(u64),
     BackdropReady(Option<(u32, u32, Vec<u8>)>),
+    ViewerEnterWindowed,
+    ApplyWindowed(u64),
     FolderSiblingsDiscovered(PathBuf, Vec<PathBuf>),
     WindowOpened(iced::window::Id),
     ViewerFrameTick(std::time::Instant),

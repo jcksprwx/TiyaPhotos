@@ -23,7 +23,9 @@ use tiya_gallery::{
     filter_and_sort, find_duplicate_groups, visible_range, GalleryFilter, SortOrder,
 };
 use tiya_viewer::{ViewerBackground, ViewerSession, ViewportTransform};
-use tiya_windows::{capture_blurred_backdrop, fit_window_to_work_area, LaunchArgs};
+use tiya_windows::{
+    capture_blurred_backdrop, fit_window_to_work_area, restore_windowed_bounds, LaunchArgs,
+};
 
 pub struct TiyaPhotosApp {
     state: AppState,
@@ -1329,8 +1331,39 @@ impl TiyaPhotosApp {
                 }
                 return window::oldest().and_then(window::close);
             }
-            Message::ApplyBackdrop(_raw_hwnd) => {
-                // Keep the viewer windowed (instead of stretching full-screen over the desktop).
+            Message::ApplyBackdrop(raw_hwnd) => {
+                if self.state.in_viewer {
+                    fit_window_to_work_area(raw_hwnd);
+                }
+                if self.state.in_viewer && self.state.viewer_backdrop_handle.is_none() {
+                    if let Some((x, y, w, h)) = tiya_windows::list_monitors()
+                        .into_iter()
+                        .find(|m| m.is_primary)
+                        .map(|m| (m.left, m.top, m.width, m.height))
+                    {
+                        return Task::perform(
+                            async move {
+                                tokio::task::spawn_blocking(move || {
+                                    capture_blurred_backdrop(x, y, w, h)
+                                })
+                                .await
+                                .ok()
+                                .flatten()
+                            },
+                            Message::BackdropReady,
+                        );
+                    }
+                }
+            }
+            Message::ViewerEnterWindowed => {
+                return window::oldest()
+                    .and_then(|id| window::raw_id::<Message>(id).map(Message::ApplyWindowed));
+            }
+            Message::ApplyWindowed(raw_hwnd) => {
+                if self.state.in_viewer {
+                    restore_windowed_bounds(raw_hwnd, 1180, 780);
+                    self.state.viewer_backdrop_handle = None;
+                }
             }
             Message::BackdropReady(Some((bw, bh, rgba))) => {
                 self.state.viewer_backdrop_handle =

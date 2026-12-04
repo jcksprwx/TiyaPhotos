@@ -80,8 +80,33 @@ impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
                 None
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                let was_click = state.dragging && state.drag_distance < 4.0;
                 state.dragging = false;
                 state.last_cursor = None;
+                if was_click {
+                    if let Some(pos) = cursor.position_in(bounds) {
+                        let img_w = self.dimensions.width.max(1) as f32;
+                        let img_h = self.dimensions.height.max(1) as f32;
+                        let eff_zoom = if self.fit_to_window {
+                            let fit = ((bounds.width * 0.80) / img_w)
+                                .min((bounds.height * 0.78) / img_h);
+                            if self.is_preview { fit } else { fit.min(1.0) }
+                        } else {
+                            self.transform.zoom
+                        };
+                        let w = img_w * eff_zoom;
+                        let h = img_h * eff_zoom;
+                        let cx = bounds.width / 2.0 + self.transform.pan_x;
+                        let cy = bounds.height / 2.0 + self.transform.pan_y;
+                        let img_rect = Rectangle::new(
+                            Point::new(cx - w / 2.0, cy - h / 2.0),
+                            Size::new(w, h),
+                        );
+                        if !img_rect.contains(pos) {
+                            return Some(canvas::Action::publish(Message::ViewerEnterWindowed));
+                        }
+                    }
+                }
                 None
             }
             Event::Mouse(mouse::Event::CursorMoved { .. }) if state.dragging => {
