@@ -80,33 +80,8 @@ impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
                 None
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-                let was_click = state.dragging && state.drag_distance < 4.0;
                 state.dragging = false;
                 state.last_cursor = None;
-                if was_click {
-                    if let Some(pos) = cursor.position_in(bounds) {
-                        let img_w = self.dimensions.width.max(1) as f32;
-                        let img_h = self.dimensions.height.max(1) as f32;
-                        let eff_zoom = if self.fit_to_window {
-                            let fit = ((bounds.width * 0.80) / img_w)
-                                .min((bounds.height * 0.78) / img_h);
-                            if self.is_preview { fit } else { fit.min(1.0) }
-                        } else {
-                            self.transform.zoom
-                        };
-                        let w = img_w * eff_zoom;
-                        let h = img_h * eff_zoom;
-                        let cx = bounds.width / 2.0 + self.transform.pan_x;
-                        let cy = bounds.height / 2.0 + self.transform.pan_y;
-                        let img_rect = Rectangle::new(
-                            Point::new(cx - w / 2.0, cy - h / 2.0),
-                            Size::new(w, h),
-                        );
-                        if !img_rect.contains(pos) {
-                            return Some(canvas::Action::publish(Message::ExitViewer));
-                        }
-                    }
-                }
                 None
             }
             Event::Mouse(mouse::Event::CursorMoved { .. }) if state.dragging => {
@@ -627,29 +602,41 @@ pub fn render_viewer(state: &AppState, tokens: TiyaTokens) -> Element<'_, Messag
     .on_exit(Message::ViewerHudHover(false))
     .into();
 
-    let top_right_close = row![
-        Space::new().width(Length::Fill),
-        button(text("✕").size(14))
-            .padding([6, 12])
-            .style(|_t, status| {
+    let win_ctrl_btn = |label: &'static str, is_close: bool, msg: Message| {
+        button(text(label).size(13))
+            .padding([5, 11])
+            .style(move |_t, status| {
                 let bg = if matches!(status, button::Status::Hovered) {
-                    Color::from_rgb8(0xE1, 0x1D, 0x48)
+                    if is_close {
+                        Color::from_rgb8(0xE1, 0x1D, 0x48)
+                    } else {
+                        Color::from_rgba8(255, 255, 255, 0.14)
+                    }
                 } else {
-                    Color::from_rgba8(14, 17, 26, 0.72)
+                    Color::TRANSPARENT
                 };
                 button::Style {
                     background: Some(Background::Color(bg)),
-                    text_color: Color::WHITE,
+                    text_color: Color::from_rgba8(241, 245, 249, 0.90),
                     border: Border {
-                        color: Color::from_rgba8(255, 255, 255, 0.14),
-                        width: 1.0,
-                        radius: Radius::from(10.0),
+                        radius: Radius::from(6.0),
+                        ..Default::default()
                     },
                     ..Default::default()
                 }
             })
-            .on_press(Message::WindowClose),
+            .on_press(msg)
+    };
+
+    let top_right_close = row![
+        mouse_area(Space::new().width(Length::Fill).height(Length::Fixed(32.0)))
+            .on_press(Message::WindowDrag),
+        win_ctrl_btn("—", false, Message::WindowMinimize),
+        win_ctrl_btn("□", false, Message::WindowToggleMaximize),
+        win_ctrl_btn("✕", true, Message::WindowClose),
     ]
+    .spacing(2)
+    .align_y(Alignment::Center)
     .width(Length::Fill);
 
     let edge_nav_btn = |icon_bytes: &'static [u8], msg: Message| -> Element<'_, Message> {
