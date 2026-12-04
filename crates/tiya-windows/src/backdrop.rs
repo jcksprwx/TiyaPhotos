@@ -191,7 +191,7 @@ pub fn capture_blurred_backdrop(x: i32, y: i32, w: i32, h: i32) -> Option<(u32, 
             let uw = bw as usize;
             let uh = bh as usize;
             let mut tmp = pixels.clone();
-            for _pass in 0..2 {
+            for _pass in 0..3 {
                 for py in 1..(uh - 1) {
                     for px in 1..(uw - 1) {
                         let idx = (py * uw + px) * 4;
@@ -212,12 +212,12 @@ pub fn capture_blurred_backdrop(x: i32, y: i32, w: i32, h: i32) -> Option<(u32, 
                 std::mem::swap(&mut pixels, &mut tmp);
             }
 
-            // Apply dark frosted acrylic tint (~32% desktop bleed + deep obsidian tint)
+            // Apply light frosted-glass blur with soft transparency
             for px in pixels.chunks_exact_mut(4) {
-                px[0] = ((px[0] as f32 * 0.30) + 4.0) as u8;
-                px[1] = ((px[1] as f32 * 0.30) + 5.0) as u8;
-                px[2] = ((px[2] as f32 * 0.32) + 9.0) as u8;
-                px[3] = 255;
+                px[0] = ((px[0] as f32 * 0.80) + 28.0).min(255.0) as u8;
+                px[1] = ((px[1] as f32 * 0.80) + 30.0).min(255.0) as u8;
+                px[2] = ((px[2] as f32 * 0.82) + 34.0).min(255.0) as u8;
+                px[3] = 205;
             }
 
             return Some((bw as u32, bh as u32, pixels));

@@ -144,7 +144,7 @@ impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
                     frame.fill_rectangle(
                         Point::ORIGIN,
                         bounds.size(),
-                        Color::from_rgb8(0x08, 0x0A, 0x10),
+                        Color::from_rgba8(0xE2, 0xE8, 0xF0, 0.24),
                     );
                 }
             }
