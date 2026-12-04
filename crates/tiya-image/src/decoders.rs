@@ -265,8 +265,11 @@ pub fn decode_raw(bytes: &[u8], format: ImageFormat) -> TiyaResult<DecodedImage>
 
     let params = RawDecodeParams::default();
 
+    let orientation = exif_orientation_from_bytes(bytes);
+
     // 1. Try embedded full-size or preview image first (fast path for Sony ARW & RAW browsing)
     if let Ok(Some(preview)) = decoder.full_image(&raw_source, &params) {
+        let preview = apply_exif_orientation(preview, orientation);
         let rgba = preview.to_rgba8();
         let (width, height) = rgba.dimensions();
         return Ok(DecodedImage {
@@ -277,6 +280,7 @@ pub fn decode_raw(bytes: &[u8], format: ImageFormat) -> TiyaResult<DecodedImage>
         });
     }
     if let Ok(Some(preview)) = decoder.preview_image(&raw_source, &params) {
+        let preview = apply_exif_orientation(preview, orientation);
         let rgba = preview.to_rgba8();
         let (width, height) = rgba.dimensions();
         return Ok(DecodedImage {
@@ -298,13 +302,31 @@ pub fn decode_raw(bytes: &[u8], format: ImageFormat) -> TiyaResult<DecodedImage>
     let dyn_img = developed
         .to_dynamic_image()
         .ok_or_else(|| TiyaError::Decode("RAW development produced empty image".into()))?;
-    let orientation = exif_orientation_from_bytes(bytes);
     let dyn_img = apply_exif_orientation(dyn_img, orientation);
     let rgba = dyn_img.to_rgba8();
     let (width, height) = rgba.dimensions();
 
     Ok(DecodedImage {
         dimensions: Dimensions::new(width, height),
+        rgba8: rgba.into_raw(),
+        format,
+        frames: Vec::new(),
+    })
+}
+
+/// Fast embedded JPEG preview extraction from a Camera RAW file on disk (~5ms).
+pub fn decode_raw_preview_path(path: &std::path::Path, format: ImageFormat) -> Option<DecodedImage> {
+    use rawler::decoders::RawDecodeParams;
+    use rawler::rawsource::RawSource;
+
+    let raw_source = RawSource::new(path).ok()?;
+    let decoder = rawler::get_decoder(&raw_source).ok()?;
+    let params = RawDecodeParams::default();
+    let preview = decoder.preview_image(&raw_source, &params).ok()??;
+    let rgba = preview.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    Some(DecodedImage {
+        dimensions: Dimensions::new(w, h),
         rgba8: rgba.into_raw(),
         format,
         frames: Vec::new(),

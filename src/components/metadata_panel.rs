@@ -93,13 +93,50 @@ pub fn render_metadata_panel(
     ]
     .spacing(8);
 
+    let mut actions = column![
+        row![
+            button(text("Copy Info").size(11))
+                .padding([6, 10])
+                .style(move |_t, s| pill_button_style(tokens, false, s))
+                .on_press(Message::ViewerCopyInfo),
+            button(text("Copy Path").size(11))
+                .padding([6, 10])
+                .style(move |_t, s| pill_button_style(tokens, false, s))
+                .on_press(Message::ViewerCopyPath),
+        ]
+        .spacing(6),
+        row![
+            button(text("Explorer").size(11))
+                .padding([6, 10])
+                .style(move |_t, s| pill_button_style(tokens, false, s))
+                .on_press(Message::ViewerShowInExplorer),
+            button(text("Trash").size(11))
+                .padding([6, 10])
+                .style(move |_t, s| pill_button_style(tokens, false, s))
+                .on_press(Message::ViewerTrashCurrent),
+        ]
+        .spacing(6),
+    ]
+    .spacing(6);
+
+    if let (Some(lat), Some(lon)) = (meta.gps_latitude, meta.gps_longitude) {
+        actions = actions.push(
+            button(text("Open GPS in Google Maps").size(11))
+                .padding([6, 12])
+                .style(move |_t, s| pill_button_style(tokens, true, s))
+                .on_press(Message::ViewerOpenGpsMap(lat, lon)),
+        );
+    }
+
     container(
         column![
             header,
             rule::horizontal(1),
             scrollable(rows).height(Length::Fill),
+            rule::horizontal(1),
+            actions,
         ]
-        .spacing(12)
+        .spacing(10)
         .padding(16),
     )
     .width(Length::Fixed(290.0))

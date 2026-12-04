@@ -110,28 +110,28 @@ impl TiyaPhotosApp {
             return;
         };
         let t = self.state.viewer_session.transform;
-        let (dims, handle) = if t.rotation_quarters.rem_euclid(4) != 0
+        let (dims, rgba) = if t.rotation_quarters.rem_euclid(4) != 0
             || t.flip_horizontal
             || t.flip_vertical
         {
-            let (d, rgba) = transform_rgba(
+            transform_rgba(
                 &photo.rgba8,
                 photo.dimensions,
                 t.rotation_quarters,
                 t.flip_horizontal,
                 t.flip_vertical,
-            );
-            (d, iced_image::Handle::from_rgba(d.width, d.height, rgba))
-        } else {
-            (
-                photo.dimensions,
-                iced_image::Handle::from_rgba(
-                    photo.dimensions.width,
-                    photo.dimensions.height,
-                    photo.rgba8.as_ref().clone(),
-                ),
             )
+        } else if photo.dimensions.width > 8192 || photo.dimensions.height > 8192 {
+            make_editor_preview(&photo.rgba8, photo.dimensions, 8192)
+        } else {
+            (photo.dimensions, photo.rgba8.as_ref().clone())
         };
+        let (dims, rgba) = if dims.width > 8192 || dims.height > 8192 {
+            make_editor_preview(&rgba, dims, 8192)
+        } else {
+            (dims, rgba)
+        };
+        let handle = iced_image::Handle::from_rgba(dims.width, dims.height, rgba);
         let path = photo.path.clone();
         self.state.active_is_full_res = true;
         self.state.active_image_dimensions = dims;
@@ -170,6 +170,11 @@ impl TiyaPhotosApp {
             t.flip_horizontal,
             t.flip_vertical,
         );
+        let (dims, rgba) = if dims.width > 8192 || dims.height > 8192 {
+            make_editor_preview(&rgba, dims, 8192)
+        } else {
+            (dims, rgba)
+        };
         self.state.active_is_full_res = true;
         self.state.active_image_dimensions = dims;
         self.state.active_image_handle =
@@ -808,6 +813,38 @@ impl TiyaPhotosApp {
                     self.state.viewer_error = None;
                     let preload_task = self.schedule_neighbor_preload();
                     let thumb_task = self.schedule_filmstrip_thumbnails();
+                    let persist_thumb_task = if let Some(photo) = &self.state.active_photo {
+                        if !self.state.thumbnails.contains_key(&photo.path)
+                            && !self.state.pending_thumbnails.contains(&photo.path)
+                        {
+                            self.state.pending_thumbnails.insert(photo.path.clone());
+                            let p = photo.path.clone();
+                            let rgba = Arc::clone(&photo.rgba8);
+                            let dims = photo.dimensions;
+                            let cache = Arc::clone(&self.state.disk_cache);
+                            Task::perform(
+                                async move {
+                                    tokio::task::spawn_blocking(move || {
+                                        let (tdims, trgba) = make_editor_preview(&rgba, dims, 128);
+                                        let thumb = tiya_cache::ThumbnailData {
+                                            dimensions: tdims,
+                                            rgba8: trgba,
+                                        };
+                                        let _ = cache.store(&p, 0, 128, &thumb);
+                                        Some(crate::services::LoadedThumbnail { path: p, thumb })
+                                    })
+                                    .await
+                                    .ok()
+                                    .flatten()
+                                },
+                                Message::ThumbnailLoaded,
+                            )
+                        } else {
+                            Task::none()
+                        }
+                    } else {
+                        Task::none()
+                    };
                     if self.state.in_editor {
                         if let Some(photo) = &self.state.active_photo {
                             let (pdims, prgba) =
@@ -823,10 +860,11 @@ impl TiyaPhotosApp {
                         return Task::batch([
                             thumb_task,
                             preload_task,
+                            persist_thumb_task,
                             self.render_editor_preview(),
                         ]);
                     }
-                    return Task::batch([thumb_task, preload_task]);
+                    return Task::batch([thumb_task, preload_task, persist_thumb_task]);
                 }
             }
             Message::PhotoDecoded(Err(err)) => {
@@ -1010,6 +1048,79 @@ impl TiyaPhotosApp {
             }
             Message::ViewerHudHover(hovered) => {
                 self.state.viewer_hud_hovered = hovered;
+            }
+            Message::ViewerOpenGpsMap(lat, lon) => {
+                let url = format!("https://www.google.com/maps?q={lat},{lon}");
+                let _ = std::process::Command::new("cmd")
+                    .args(["/C", "start", "", &url])
+                    .spawn();
+            }
+            Message::ViewerCopyInfo => {
+                if let Some(photo) = &self.state.active_photo {
+                    let m = &photo.metadata;
+                    let summary = format!(
+                        "File: {}\nDimensions: {} x {}\nCamera: {} {}\nLens: {}\nISO: {} | Aperture: {} | Shutter: {} | Focal: {}",
+                        m.file_name,
+                        photo.dimensions.width,
+                        photo.dimensions.height,
+                        m.camera_make.as_deref().unwrap_or(""),
+                        m.camera_model.as_deref().unwrap_or("—"),
+                        m.lens_model.as_deref().unwrap_or("—"),
+                        m.iso.map(|v| v.to_string()).unwrap_or_else(|| "—".into()),
+                        m.aperture_f_number.map(|f| format!("f/{f:.1}")).unwrap_or_else(|| "—".into()),
+                        m.shutter_speed.as_deref().unwrap_or("—"),
+                        m.focal_length_mm.map(|fl| format!("{fl:.1} mm")).unwrap_or_else(|| "—".into()),
+                    );
+                    return iced::clipboard::write(summary);
+                }
+            }
+            Message::ViewerCopyPath => {
+                if let Some(path) = self.state.viewer_session.current_path() {
+                    return iced::clipboard::write(path.display().to_string());
+                }
+            }
+            Message::ViewerShowInExplorer => {
+                if let Some(path) = self.state.viewer_session.current_path() {
+                    let arg = format!("/select,{}", path.display());
+                    let _ = std::process::Command::new("explorer.exe")
+                        .arg(arg)
+                        .spawn();
+                }
+            }
+            Message::ViewerTrashCurrent => {
+                if let Some(path) = self.state.viewer_session.current_path().map(PathBuf::from) {
+                    for item in &mut self.state.library_items {
+                        if item.path == path {
+                            item.is_trashed = true;
+                        }
+                    }
+                    let db_task = if let Some(db) = self.state.db.clone() {
+                        let p = path.clone();
+                        Task::perform(
+                            async move {
+                                let _ = db.set_trashed(&p, true).await;
+                            },
+                            |_| Message::AnimationTick,
+                        )
+                    } else {
+                        Task::none()
+                    };
+                    let cur = self.state.viewer_session.current_index;
+                    if cur < self.state.viewer_session.items.len() {
+                        self.state.viewer_session.items.remove(cur);
+                    }
+                    if self.state.viewer_session.items.is_empty() {
+                        self.state.in_viewer = false;
+                        self.state.active_photo = None;
+                        self.state.active_image_handle = None;
+                        return db_task;
+                    }
+                    if cur >= self.state.viewer_session.items.len() {
+                        self.state.viewer_session.current_index =
+                            self.state.viewer_session.items.len() - 1;
+                    }
+                    return Task::batch([db_task, self.load_current_viewer_photo()]);
+                }
             }
             Message::ViewerToggleFullscreen => {
                 self.state.viewer_session.is_fullscreen =

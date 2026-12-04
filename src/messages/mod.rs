@@ -75,6 +75,11 @@ pub enum Message {
     ViewerToggleFullscreen,
     ViewerToggleInfo,
     ViewerHudHover(bool),
+    ViewerOpenGpsMap(f64, f64),
+    ViewerCopyInfo,
+    ViewerCopyPath,
+    ViewerShowInExplorer,
+    ViewerTrashCurrent,
     SlideshowTick,
     AnimationTick,
     // Editor

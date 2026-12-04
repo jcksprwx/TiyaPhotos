@@ -21,6 +21,8 @@ use tiya_viewer::{ease_out_cubic, ViewerBackground, ViewportTransform};
 pub struct CanvasInteraction {
     dragging: bool,
     last_cursor: Option<Point>,
+    drag_distance: f32,
+    shift_down: bool,
 }
 
 struct PhotoCanvas<'a> {
@@ -48,6 +50,10 @@ impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
         cursor: mouse::Cursor,
     ) -> Option<canvas::Action<Message>> {
         match event {
+            Event::Keyboard(iced::keyboard::Event::ModifiersChanged(mods)) => {
+                state.shift_down = mods.shift();
+                None
+            }
             Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
                 let pos = cursor.position_in(bounds)?;
                 let center = Point::new(bounds.width / 2.0, bounds.height / 2.0);
@@ -57,7 +63,8 @@ impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
                     mouse::ScrollDelta::Lines { y, .. } => *y,
                     mouse::ScrollDelta::Pixels { y, .. } => *y / 40.0,
                 };
-                let factor = if scroll_y > 0.0 { 1.15 } else { 1.0 / 1.15 };
+                let step = if state.shift_down { 1.04 } else { 1.15 };
+                let factor = if scroll_y > 0.0 { step } else { 1.0 / step };
                 Some(canvas::Action::publish(Message::ViewerZoomAt {
                     factor,
                     cursor_x: rel_x,
@@ -67,13 +74,38 @@ impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 if let Some(pos) = cursor.position_in(bounds) {
                     state.dragging = true;
+                    state.drag_distance = 0.0;
                     state.last_cursor = Some(pos);
                 }
                 None
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                let was_click = state.dragging && state.drag_distance < 4.0;
                 state.dragging = false;
                 state.last_cursor = None;
+                if was_click {
+                    if let Some(pos) = cursor.position_in(bounds) {
+                        let img_w = self.dimensions.width.max(1) as f32;
+                        let img_h = self.dimensions.height.max(1) as f32;
+                        let eff_zoom = if self.fit_to_window {
+                            let fit = (bounds.width / img_w).min(bounds.height / img_h);
+                            if self.is_preview { fit } else { fit.min(1.0) }
+                        } else {
+                            self.transform.zoom
+                        };
+                        let w = img_w * eff_zoom;
+                        let h = img_h * eff_zoom;
+                        let cx = bounds.width / 2.0 + self.transform.pan_x;
+                        let cy = bounds.height / 2.0 + self.transform.pan_y;
+                        let img_rect = Rectangle::new(
+                            Point::new(cx - w / 2.0, cy - h / 2.0),
+                            Size::new(w, h),
+                        );
+                        if !img_rect.contains(pos) {
+                            return Some(canvas::Action::publish(Message::ExitViewer));
+                        }
+                    }
+                }
                 None
             }
             Event::Mouse(mouse::Event::CursorMoved { .. }) if state.dragging => {
@@ -81,6 +113,7 @@ impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
                 if let Some(prev) = state.last_cursor {
                     let dx = pos.x - prev.x;
                     let dy = pos.y - prev.y;
+                    state.drag_distance += dx.hypot(dy);
                     state.last_cursor = Some(pos);
                     return Some(canvas::Action::publish(Message::ViewerPan { dx, dy }));
                 }
@@ -610,9 +643,67 @@ pub fn render_viewer(state: &AppState, tokens: TiyaTokens) -> Element<'_, Messag
     ]
     .width(Length::Fill);
 
+    let edge_nav_btn = |icon_bytes: &'static [u8], msg: Message| -> Element<'_, Message> {
+        button(
+            container(
+                svg(svg::Handle::from_memory(icon_bytes))
+                    .width(Length::Fixed(20.0))
+                    .height(Length::Fixed(20.0)),
+            )
+            .center_x(Length::Shrink)
+            .center_y(Length::Shrink),
+        )
+        .padding([16, 10])
+        .style(move |_t, status| {
+            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            button::Style {
+                background: Some(Background::Color(if hovered {
+                    Color::from_rgba8(14, 17, 26, 0.82)
+                } else {
+                    Color::from_rgba8(14, 17, 26, 0.14)
+                })),
+                text_color: Color::WHITE,
+                border: Border {
+                    color: if hovered {
+                        Color {
+                            a: 0.55,
+                            ..tokens.accent
+                        }
+                    } else {
+                        Color::from_rgba8(255, 255, 255, 0.08)
+                    },
+                    width: 1.0,
+                    radius: Radius::from(14.0),
+                },
+                shadow: if hovered {
+                    Shadow {
+                        color: Color::from_rgba8(0, 0, 0, 0.45),
+                        offset: Vector::new(0.0, 4.0),
+                        blur_radius: 14.0,
+                    }
+                } else {
+                    Shadow::default()
+                },
+                ..Default::default()
+            }
+        })
+        .on_press(msg)
+        .into()
+    };
+
+    let edge_nav_row = row![
+        edge_nav_btn(ICON_PREV, Message::ViewerPrev),
+        Space::new().width(Length::Fill),
+        edge_nav_btn(ICON_NEXT, Message::ViewerNext),
+    ]
+    .width(Length::Fill)
+    .align_y(Alignment::Center);
+
     let hud_overlay = container(
         column![
             top_right_close,
+            Space::new().height(Length::Fill),
+            edge_nav_row,
             Space::new().height(Length::Fill),
             bottom_zone,
         ]

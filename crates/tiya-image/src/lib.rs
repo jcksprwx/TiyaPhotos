@@ -84,7 +84,7 @@ pub fn decode_thumbnail(path: &Path, max_dim: u32) -> TiyaResult<DecodedImage> {
     decode_path(path)
 }
 
-/// Extract an embedded fast preview (e.g., HEIC/AVIF or PSD thumbnail) if available.
+/// Extract an embedded fast preview (e.g., HEIC/AVIF, PSD, or Camera RAW thumbnail) if available.
 pub fn decode_embedded_preview(path: &Path) -> Option<DecodedImage> {
     let format = probe_format(path)?;
     if matches!(format, ImageFormat::Heic | ImageFormat::Avif) && is_format_supported(format) {
@@ -92,6 +92,9 @@ pub fn decode_embedded_preview(path: &Path) -> Option<DecodedImage> {
     }
     if format == ImageFormat::Psd {
         return decoders::decode_psd_preview_path(path);
+    }
+    if format.is_raw() {
+        return decoders::decode_raw_preview_path(path, format);
     }
     None
 }
