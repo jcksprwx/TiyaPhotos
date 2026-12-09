@@ -2,7 +2,7 @@ use crate::messages::Message;
 use crate::services::updater::{check_for_updates, download_and_launch_update, CURRENT_VERSION};
 use crate::services::{
     decode_photo_async, decode_preview_async, default_database_path, discover_folder_images,
-    load_thumbnail_async, preload_paths_async, scan_folder_async, start_folder_watcher,
+    load_thumbnail_async, preload_display_async, scan_folder_async, start_folder_watcher,
 };
 use crate::settings::{default_settings_path, save_settings_to, UpdateChannel, UserSettings};
 use crate::state::{AppState, CloseTarget, NavSection, ViewerTransition};
@@ -92,7 +92,7 @@ impl TiyaPhotosApp {
         is_full_res: bool,
     ) {
         if !self.state.viewer_handle_cache.contains_key(&path) {
-            if self.state.viewer_handle_order.len() >= 6 {
+            if self.state.viewer_handle_order.len() >= 12 {
                 if let Some(old) = self.state.viewer_handle_order.pop_front() {
                     self.state.viewer_handle_cache.remove(&old);
                 }
@@ -143,19 +143,20 @@ impl TiyaPhotosApp {
         if let Some(prev) = self.state.preload_cancel.take() {
             prev.cancel();
         }
-        let mut neighbors = self.state.viewer_session.preload_neighbors();
-        neighbors.truncate(2);
-        if neighbors.is_empty() {
+        let next_path = self
+            .state
+            .viewer_session
+            .preload_neighbors()
+            .into_iter()
+            .find(|p| !self.state.viewer_handle_cache.contains_key(p));
+        let Some(path) = next_path else {
             return Task::none();
-        }
+        };
         let cancel = CancellationToken::new();
         self.state.preload_cancel = Some(cancel.clone());
-        let cache = Arc::clone(&self.state.memory_cache);
         Task::perform(
-            async move {
-                preload_paths_async(neighbors, cache, cancel).await;
-            },
-            |_| Message::AnimationTick,
+            preload_display_async(path, cancel),
+            Message::PreloadReady,
         )
     }
 
@@ -782,6 +783,30 @@ impl TiyaPhotosApp {
                 }
             }
             Message::PreviewDecoded(None) => {}
+            Message::PreloadReady(Some((path, dims, rgba))) => {
+                if self.state.in_viewer
+                    && !self
+                        .state
+                        .preload_cancel
+                        .as_ref()
+                        .is_some_and(|c| c.is_cancelled())
+                {
+                    let handle = iced_image::Handle::from_rgba(dims.width, dims.height, rgba);
+                    self.cache_viewer_handle(path, handle, dims, false);
+                    return self.schedule_neighbor_preload();
+                }
+            }
+            Message::PreloadReady(None) => {
+                if self.state.in_viewer
+                    && !self
+                        .state
+                        .preload_cancel
+                        .as_ref()
+                        .is_some_and(|c| c.is_cancelled())
+                {
+                    return self.schedule_neighbor_preload();
+                }
+            }
             Message::PhotoDecoded(Ok(loaded)) => {
                 if self.state.viewer_session.current_path() == Some(loaded.path.as_path()) {
                     if self.state.viewer_session.fit_to_window {

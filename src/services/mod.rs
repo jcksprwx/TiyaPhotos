@@ -174,7 +174,7 @@ pub async fn load_thumbnail_async(
     .flatten()
 }
 
-/// Extract an embedded fast preview (e.g., HEIC/AVIF thumbnail) asynchronously.
+/// Decode a crisp display-sized preview (1440px) asynchronously using native WIC/embedded fast paths.
 pub async fn decode_preview_async(
     path: PathBuf,
     cancel: CancellationToken,
@@ -186,11 +186,44 @@ pub async fn decode_preview_async(
         if cancel.is_cancelled() {
             return None;
         }
-        let preview = tiya_image::decode_embedded_preview(&path)?;
+        let preview = tiya_image::decode_display_preview(&path, 1440)?;
         if cancel.is_cancelled() {
             return None;
         }
         Some((path, preview.dimensions, preview.rgba8))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Preload a single neighbor into a 1440px display RGBA buffer for instant GPU handle caching.
+pub async fn preload_display_async(
+    path: PathBuf,
+    cancel: CancellationToken,
+) -> Option<(PathBuf, Dimensions, Vec<u8>)> {
+    if cancel.is_cancelled() {
+        return None;
+    }
+    tokio::task::spawn_blocking(move || {
+        if cancel.is_cancelled() {
+            return None;
+        }
+        if let Some(preview) = tiya_image::decode_display_preview(&path, 1440) {
+            if !cancel.is_cancelled() {
+                return Some((path, preview.dimensions, preview.rgba8));
+            }
+            return None;
+        }
+        let decoded = decode_path(&path).ok()?;
+        if cancel.is_cancelled() || !decoded.frames.is_empty() {
+            return None;
+        }
+        let (dims, rgba) = match downscale_for_display(&decoded.rgba8, decoded.dimensions, 1440) {
+            Some((d, b)) => (d, b),
+            None => (decoded.dimensions, decoded.rgba8),
+        };
+        Some((path, dims, rgba))
     })
     .await
     .ok()

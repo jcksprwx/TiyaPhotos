@@ -47,6 +47,7 @@ pub enum Message {
     OpenFileDialog,
     OpenPhotoPath(Option<PathBuf>),
     PreviewDecoded(Option<(PathBuf, tiya_core::Dimensions, Vec<u8>)>),
+    PreloadReady(Option<(PathBuf, tiya_core::Dimensions, Vec<u8>)>),
     PhotoDecoded(Result<LoadedPhoto, String>),
     ExitViewer,
     ViewerNext,

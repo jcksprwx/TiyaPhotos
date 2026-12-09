@@ -114,6 +114,31 @@ pub fn decode_embedded_preview(path: &Path) -> Option<DecodedImage> {
     None
 }
 
+/// Fast display-sized preview decode (uses WIC hardware/SIMD scaler for native formats, or embedded PSD/RAW previews).
+pub fn decode_display_preview(path: &Path, max_dim: u32) -> Option<DecodedImage> {
+    let format = probe_format(path)?;
+    if matches!(
+        format,
+        ImageFormat::Jpeg
+            | ImageFormat::Png
+            | ImageFormat::Bmp
+            | ImageFormat::Tiff
+            | ImageFormat::Ico
+            | ImageFormat::Heic
+            | ImageFormat::Avif
+    ) && is_format_supported(format)
+    {
+        return decoders::decode_wic_thumbnail_path(path, format, max_dim).ok();
+    }
+    if format == ImageFormat::Psd {
+        return decoders::decode_psd_preview_path(path);
+    }
+    if format.is_raw() {
+        return decoders::decode_raw_preview_path(path, format);
+    }
+    None
+}
+
 /// Decode an image from in-memory bytes with optional path hint.
 pub fn decode_bytes(bytes: &[u8], path_hint: Option<&Path>) -> TiyaResult<DecodedImage> {
     let format = probe::probe_bytes_and_path(bytes, path_hint).ok_or_else(|| {

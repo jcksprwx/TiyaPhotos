@@ -599,14 +599,17 @@ pub fn decode_wic_thumbnail_path(
             .GetFrame(0)
             .map_err(|e| TiyaError::Decode(format!("WIC GetFrame error: {e}")))?;
 
-        let source: IWICBitmapSource = if let Ok(thumb) = frame
-            .GetThumbnail()
-            .or_else(|_| decoder.GetThumbnail())
-        {
-            let mut tw = 0u32;
-            let mut th = 0u32;
-            if thumb.GetSize(&mut tw, &mut th).is_ok() && tw >= 64 && th >= 64 {
-                thumb
+        let source: IWICBitmapSource = if max_dim <= 320 {
+            if let Ok(thumb) = frame.GetThumbnail().or_else(|_| decoder.GetThumbnail()) {
+                let mut tw = 0u32;
+                let mut th = 0u32;
+                if thumb.GetSize(&mut tw, &mut th).is_ok() && tw >= 64 && th >= 64 {
+                    thumb
+                } else {
+                    frame
+                        .cast()
+                        .map_err(|e| TiyaError::Decode(format!("WIC source cast error: {e}")))?
+                }
             } else {
                 frame
                     .cast()
