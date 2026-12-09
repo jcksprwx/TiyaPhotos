@@ -2,7 +2,7 @@
 ; Produces TiyaPhotos-Setup-x64.exe with Start Menu shortcuts, optional Desktop icon, and Uninstaller.
 
 #define MyAppName "Tiya Photos"
-#define MyAppVersion "0.1.5-beta.6"
+#define MyAppVersion "0.1.5"
 #define MyAppPublisher "Rituraj"
 #define MyAppURL "https://github.com/jcksprwx/TiyaPhotos"
 #define MyAppExeName "TiyaPhotos.exe"
