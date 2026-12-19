@@ -5650,7 +5650,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tiya-cache"
-version = "0.1.6-beta.1"
+version = "0.1.6-beta.2"
 dependencies = [
  "blake3",
  "image",
@@ -5663,7 +5663,7 @@ dependencies = [
 
 [[package]]
 name = "tiya-core"
-version = "0.1.6-beta.1"
+version = "0.1.6-beta.2"
 dependencies = [
  "chrono",
  "serde",
@@ -5674,7 +5674,7 @@ dependencies = [
 
 [[package]]
 name = "tiya-database"
-version = "0.1.6-beta.1"
+version = "0.1.6-beta.2"
 dependencies = [
  "chrono",
  "serde",
@@ -5687,7 +5687,7 @@ dependencies = [
 
 [[package]]
 name = "tiya-editor"
-version = "0.1.6-beta.1"
+version = "0.1.6-beta.2"
 dependencies = [
  "image",
  "rayon",
@@ -5698,7 +5698,7 @@ dependencies = [
 
 [[package]]
 name = "tiya-gallery"
-version = "0.1.6-beta.1"
+version = "0.1.6-beta.2"
 dependencies = [
  "blake3",
  "rayon",
@@ -5708,7 +5708,7 @@ dependencies = [
 
 [[package]]
 name = "tiya-image"
-version = "0.1.6-beta.1"
+version = "0.1.6-beta.2"
 dependencies = [
  "image",
  "image_dds",
@@ -5725,7 +5725,7 @@ dependencies = [
 
 [[package]]
 name = "tiya-metadata"
-version = "0.1.6-beta.1"
+version = "0.1.6-beta.2"
 dependencies = [
  "kamadak-exif",
  "serde",
@@ -5734,7 +5734,7 @@ dependencies = [
 
 [[package]]
 name = "tiya-photos"
-version = "0.1.6-beta.1"
+version = "0.1.6-beta.2"
 dependencies = [
  "chrono",
  "directories",
@@ -5764,7 +5764,7 @@ dependencies = [
 
 [[package]]
 name = "tiya-viewer"
-version = "0.1.6-beta.1"
+version = "0.1.6-beta.2"
 dependencies = [
  "serde",
  "tiya-cache",
@@ -5774,7 +5774,7 @@ dependencies = [
 
 [[package]]
 name = "tiya-windows"
-version = "0.1.6-beta.1"
+version = "0.1.6-beta.2"
 dependencies = [
  "tiya-core",
  "tracing",
