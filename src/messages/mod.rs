@@ -29,6 +29,8 @@ pub enum Message {
     SetCacheMaxMb(u64),
     SetSlideshowInterval(u64),
     SetViewerBackground(ViewerBackground),
+    SetViewerScreenFit(u8),
+    SetFilmstripThumbSize(u16),
     ResetSettings,
     ClearDiskCache,
     // Gallery & Scanning

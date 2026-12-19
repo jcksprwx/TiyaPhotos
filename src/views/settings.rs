@@ -88,6 +88,20 @@ pub fn render_settings(state: &AppState, tokens: TiyaTokens) -> Element<'_, Mess
             ]
             .align_y(Alignment::Center),
             row![
+                text(format!("Viewer Screen Fit: {}%", s.viewer_screen_fit_percent)).size(13),
+                Space::new().width(Length::Fill),
+                slider(50..=100, s.viewer_screen_fit_percent, Message::SetViewerScreenFit)
+                    .width(Length::Fixed(240.0)),
+            ]
+            .align_y(Alignment::Center),
+            row![
+                text(format!("Filmstrip Tile Size: {} px", s.filmstrip_thumb_size_px)).size(13),
+                Space::new().width(Length::Fill),
+                slider(32..=100, s.filmstrip_thumb_size_px, Message::SetFilmstripThumbSize)
+                    .width(Length::Fixed(240.0)),
+            ]
+            .align_y(Alignment::Center),
+            row![
                 text(format!("Slideshow Interval: {} s", s.slideshow_interval_secs)).size(13),
                 Space::new().width(Length::Fill),
                 slider(1..=30, s.slideshow_interval_secs as u32, |v| {

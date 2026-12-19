@@ -206,7 +206,7 @@ pub async fn preload_display_async(
         return None;
     }
     tokio::task::spawn_blocking(move || {
-        if cancel.is_cancelled() {
+        if cancel.is_cancelled() || tiya_image::classify_preview(&path) == tiya_image::PreviewTier::Skip {
             return None;
         }
         if let Some(preview) = tiya_image::decode_display_preview(&path, 1440) {

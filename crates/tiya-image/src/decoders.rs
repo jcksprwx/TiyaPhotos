@@ -67,6 +67,45 @@ fn apply_exif_orientation(dyn_img: image::DynamicImage, orientation: u32) -> ima
     }
 }
 
+fn extract_icc_profile(bytes: &[u8], format: ImageFormat) -> Option<Vec<u8>> {
+    use image::ImageDecoder;
+    match format {
+        ImageFormat::Jpeg => {
+            let mut dec = image::codecs::jpeg::JpegDecoder::new(Cursor::new(bytes)).ok()?;
+            dec.icc_profile().ok().flatten()
+        }
+        ImageFormat::Png => {
+            let mut dec = image::codecs::png::PngDecoder::new(Cursor::new(bytes)).ok()?;
+            dec.icc_profile().ok().flatten()
+        }
+        ImageFormat::WebP => {
+            let mut dec = image::codecs::webp::WebPDecoder::new(Cursor::new(bytes)).ok()?;
+            dec.icc_profile().ok().flatten()
+        }
+        ImageFormat::Tiff => {
+            let mut dec = image::codecs::tiff::TiffDecoder::new(Cursor::new(bytes)).ok()?;
+            dec.icc_profile().ok().flatten()
+        }
+        _ => None,
+    }
+}
+
+fn apply_icc_to_srgb(rgba: &mut [u8], icc_bytes: &[u8]) {
+    let Some(in_profile) = qcms::Profile::new_from_slice(icc_bytes, false) else {
+        return;
+    };
+    let out_profile = qcms::Profile::new_sRGB();
+    let Some(transform) = qcms::Transform::new(
+        &in_profile,
+        &out_profile,
+        qcms::DataType::RGBA8,
+        qcms::Intent::Perceptual,
+    ) else {
+        return;
+    };
+    transform.apply(rgba);
+}
+
 /// Decode a standard raster image using the `image` crate (JPEG, PNG, BMP, TIFF, ICO, static GIF/WebP).
 pub fn decode_standard_raster(bytes: &[u8], format: ImageFormat) -> TiyaResult<DecodedImage> {
     let img_fmt = match format {
@@ -102,10 +141,14 @@ pub fn decode_standard_raster(bytes: &[u8], format: ImageFormat) -> TiyaResult<D
     let dyn_img = apply_exif_orientation(dyn_img, orientation);
     let rgba = dyn_img.to_rgba8();
     let (width, height) = rgba.dimensions();
+    let mut raw = rgba.into_raw();
+    if let Some(icc) = extract_icc_profile(bytes, format) {
+        apply_icc_to_srgb(&mut raw, &icc);
+    }
 
     Ok(DecodedImage {
         dimensions: Dimensions::new(width, height),
-        rgba8: rgba.into_raw(),
+        rgba8: raw,
         format,
         frames: Vec::new(),
     })
@@ -289,6 +332,21 @@ pub fn decode_dds(bytes: &[u8]) -> TiyaResult<DecodedImage> {
     })
 }
 
+fn is_rgba_blank(rgba: &[u8]) -> bool {
+    let px_count = rgba.len() / 4;
+    if px_count == 0 {
+        return true;
+    }
+    let step = (px_count / 64).max(1);
+    for i in (0..px_count).step_by(step) {
+        let off = i * 4;
+        if rgba[off] > 2 || rgba[off + 1] > 2 || rgba[off + 2] > 2 {
+            return false;
+        }
+    }
+    true
+}
+
 /// Decode Camera RAW (Sony ARW, Canon CR2/CR3, Nikon NEF, Fujifilm RAF, Adobe DNG).
 /// Prioritizes embedded full/preview JPEG for instant display, falling back to full RAW development.
 pub fn decode_raw(bytes: &[u8], format: ImageFormat) -> TiyaResult<DecodedImage> {
@@ -309,23 +367,29 @@ pub fn decode_raw(bytes: &[u8], format: ImageFormat) -> TiyaResult<DecodedImage>
         let preview = apply_exif_orientation(preview, orientation);
         let rgba = preview.to_rgba8();
         let (width, height) = rgba.dimensions();
-        return Ok(DecodedImage {
-            dimensions: Dimensions::new(width, height),
-            rgba8: rgba.into_raw(),
-            format,
-            frames: Vec::new(),
-        });
+        let raw = rgba.into_raw();
+        if !is_rgba_blank(&raw) {
+            return Ok(DecodedImage {
+                dimensions: Dimensions::new(width, height),
+                rgba8: raw,
+                format,
+                frames: Vec::new(),
+            });
+        }
     }
     if let Ok(Some(preview)) = decoder.preview_image(&raw_source, &params) {
         let preview = apply_exif_orientation(preview, orientation);
         let rgba = preview.to_rgba8();
         let (width, height) = rgba.dimensions();
-        return Ok(DecodedImage {
-            dimensions: Dimensions::new(width, height),
-            rgba8: rgba.into_raw(),
-            format,
-            frames: Vec::new(),
-        });
+        let raw = rgba.into_raw();
+        if !is_rgba_blank(&raw) {
+            return Ok(DecodedImage {
+                dimensions: Dimensions::new(width, height),
+                rgba8: raw,
+                format,
+                frames: Vec::new(),
+            });
+        }
     }
 
     // 2. Fall back to full sensor RAW decode + development
@@ -352,6 +416,7 @@ pub fn decode_raw(bytes: &[u8], format: ImageFormat) -> TiyaResult<DecodedImage>
 }
 
 /// Fast embedded JPEG preview extraction from a Camera RAW file on disk (~5ms).
+/// Prefers an embedded preview >= 1000px (avoiding tiny 160x120 thumbnails) and applies EXIF orientation.
 pub fn decode_raw_preview_path(path: &std::path::Path, format: ImageFormat) -> Option<DecodedImage> {
     use rawler::decoders::RawDecodeParams;
     use rawler::rawsource::RawSource;
@@ -359,12 +424,31 @@ pub fn decode_raw_preview_path(path: &std::path::Path, format: ImageFormat) -> O
     let raw_source = RawSource::new(path).ok()?;
     let decoder = rawler::get_decoder(&raw_source).ok()?;
     let params = RawDecodeParams::default();
-    let preview = decoder.preview_image(&raw_source, &params).ok()??;
-    let rgba = preview.to_rgba8();
+
+    let small_or_med = decoder.preview_image(&raw_source, &params).ok().flatten();
+    let best = match small_or_med {
+        Some(img) if img.width().max(img.height()) >= 1000 => Some(img),
+        fallback => decoder
+            .full_image(&raw_source, &params)
+            .ok()
+            .flatten()
+            .or(fallback),
+    }?;
+
+    #[cfg(windows)]
+    let oriented = apply_exif_orientation(best, exif_orientation_from_path(path));
+    #[cfg(not(windows))]
+    let oriented = best;
+
+    let rgba = oriented.to_rgba8();
     let (w, h) = rgba.dimensions();
+    let raw = rgba.into_raw();
+    if is_rgba_blank(&raw) {
+        return None;
+    }
     Some(DecodedImage {
         dimensions: Dimensions::new(w, h),
-        rgba8: rgba.into_raw(),
+        rgba8: raw,
         format,
         frames: Vec::new(),
     })

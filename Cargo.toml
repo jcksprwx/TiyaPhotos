@@ -59,6 +59,7 @@ lru = "0.13"
 
 # Imaging & Metadata
 image = { version = "0.25.10", features = ["default", "webp"] }
+qcms = "0.3"
 kamadak-exif = "0.6"
 resvg = "0.45"
 tiny-skia = "0.11"

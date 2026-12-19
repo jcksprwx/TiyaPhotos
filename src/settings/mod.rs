@@ -23,6 +23,8 @@ pub struct UserSettings {
     pub slideshow_interval_secs: u64,
     pub viewer_background: ViewerBackground,
     pub update_channel: UpdateChannel,
+    pub viewer_screen_fit_percent: u8,
+    pub filmstrip_thumb_size_px: u16,
 }
 
 impl Default for UserSettings {
@@ -35,6 +37,8 @@ impl Default for UserSettings {
             slideshow_interval_secs: 4,
             viewer_background: ViewerBackground::DarkBlur,
             update_channel: UpdateChannel::Stable,
+            viewer_screen_fit_percent: 80,
+            filmstrip_thumb_size_px: 42,
         }
     }
 }
@@ -78,6 +82,8 @@ mod tests {
             slideshow_interval_secs: 7,
             viewer_background: ViewerBackground::Checkerboard,
             update_channel: UpdateChannel::Beta,
+            viewer_screen_fit_percent: 85,
+            filmstrip_thumb_size_px: 64,
         };
         save_settings_to(&path, &custom);
         let loaded = load_settings_from(&path);

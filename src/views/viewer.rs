@@ -37,6 +37,7 @@ struct PhotoCanvas<'a> {
     transition: ViewerTransition,
     fit_to_window: bool,
     is_preview: bool,
+    screen_fit: f32,
 }
 
 impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
@@ -88,8 +89,10 @@ impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
                         let img_w = self.dimensions.width.max(1) as f32;
                         let img_h = self.dimensions.height.max(1) as f32;
                         let eff_zoom = if self.fit_to_window {
-                            let fit = ((bounds.width * 0.80) / img_w)
-                                .min((bounds.height * 0.78) / img_h);
+                            let fit_w = self.screen_fit;
+                            let fit_h = (self.screen_fit - 0.02).max(0.45);
+                            let fit = ((bounds.width * fit_w) / img_w)
+                                .min((bounds.height * fit_h) / img_h);
                             if self.is_preview { fit } else { fit.min(1.0) }
                         } else {
                             self.transform.zoom
@@ -213,8 +216,10 @@ impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
                     let pw = prev_dims.width.max(1) as f32;
                     let ph = prev_dims.height.max(1) as f32;
                     let p_zoom = if *prev_fit {
-                        ((bounds.width * 0.80) / pw)
-                            .min((bounds.height * 0.78) / ph)
+                        let fit_w = self.screen_fit;
+                        let fit_h = (self.screen_fit - 0.02).max(0.45);
+                        ((bounds.width * fit_w) / pw)
+                            .min((bounds.height * fit_h) / ph)
                             .min(1.0)
                     } else {
                         self.transform.zoom
@@ -265,7 +270,9 @@ impl<'a> canvas::Program<Message> for PhotoCanvas<'a> {
             let img_w = self.dimensions.width.max(1) as f32;
             let img_h = self.dimensions.height.max(1) as f32;
             let eff_zoom = if self.fit_to_window {
-                let fit = ((bounds.width * 0.80) / img_w).min((bounds.height * 0.78) / img_h);
+                let fit_w = self.screen_fit;
+                let fit_h = (self.screen_fit - 0.02).max(0.45);
+                let fit = ((bounds.width * fit_w) / img_w).min((bounds.height * fit_h) / img_h);
                 if self.is_preview {
                     fit
                 } else {
@@ -487,6 +494,7 @@ pub fn render_viewer(state: &AppState, tokens: TiyaTokens) -> Element<'_, Messag
         let dims = state.active_image_dimensions;
         let is_preview = state.active_photo.as_ref().map(|p| p.path.as_path())
             != session.current_path();
+        let screen_fit = (state.settings.viewer_screen_fit_percent.clamp(50, 100) as f32) / 100.0;
         Canvas::new(PhotoCanvas {
             handle: state.active_image_handle.as_ref(),
             prev_snapshot: state.prev_viewer_snapshot.as_ref(),
@@ -499,6 +507,7 @@ pub fn render_viewer(state: &AppState, tokens: TiyaTokens) -> Element<'_, Messag
             transition: state.viewer_transition,
             fit_to_window: session.fit_to_window,
             is_preview,
+            screen_fit,
         })
         .width(Length::Fill)
         .height(Length::Fill)
@@ -614,7 +623,8 @@ pub fn render_viewer(state: &AppState, tokens: TiyaTokens) -> Element<'_, Messag
         bottom_hud = bottom_hud.push(caption_pill).push(pill_bar);
     }
 
-    if session.show_filmstrip && !session.items.is_empty() {
+    let has_any_tile = state.active_image_handle.is_some() || !state.thumbnails.is_empty();
+    if session.show_filmstrip && !session.items.is_empty() && has_any_tile {
         bottom_hud = bottom_hud.push(render_filmstrip(state, tokens, hud_eased));
     }
 

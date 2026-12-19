@@ -11,6 +11,7 @@ windows.workspace = true
 [dependencies]
 tiya-core.workspace = true
 image.workspace = true
+qcms.workspace = true
 resvg.workspace = true
 tiny-skia.workspace = true
 psd.workspace = true

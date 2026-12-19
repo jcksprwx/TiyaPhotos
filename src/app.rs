@@ -606,6 +606,14 @@ impl TiyaPhotosApp {
                 self.state.settings.viewer_background = bg;
                 return self.persist_settings();
             }
+            Message::SetViewerScreenFit(pct) => {
+                self.state.settings.viewer_screen_fit_percent = pct.clamp(50, 100);
+                return self.persist_settings();
+            }
+            Message::SetFilmstripThumbSize(px) => {
+                self.state.settings.filmstrip_thumb_size_px = px.clamp(32, 100);
+                return self.persist_settings();
+            }
             Message::ResetSettings => {
                 self.state.settings = UserSettings::default();
                 return self.persist_settings();
@@ -791,9 +799,36 @@ impl TiyaPhotosApp {
                         .as_ref()
                         .is_some_and(|c| c.is_cancelled())
                 {
+                    let backfill_task = if !self.state.thumbnails.contains_key(&path)
+                        && !self.state.pending_thumbnails.contains(&path)
+                    {
+                        self.state.pending_thumbnails.insert(path.clone());
+                        let p = path.clone();
+                        let src_rgba = rgba.clone();
+                        let cache = Arc::clone(&self.state.disk_cache);
+                        Task::perform(
+                            async move {
+                                tokio::task::spawn_blocking(move || {
+                                    let (tdims, trgba) = make_editor_preview(&src_rgba, dims, 128);
+                                    let thumb = tiya_cache::ThumbnailData {
+                                        dimensions: tdims,
+                                        rgba8: trgba,
+                                    };
+                                    let _ = cache.store(&p, 0, 128, &thumb);
+                                    Some(crate::services::LoadedThumbnail { path: p, thumb })
+                                })
+                                .await
+                                .ok()
+                                .flatten()
+                            },
+                            Message::ThumbnailLoaded,
+                        )
+                    } else {
+                        Task::none()
+                    };
                     let handle = iced_image::Handle::from_rgba(dims.width, dims.height, rgba);
                     self.cache_viewer_handle(path, handle, dims, false);
-                    return self.schedule_neighbor_preload();
+                    return Task::batch([self.schedule_neighbor_preload(), backfill_task]);
                 }
             }
             Message::PreloadReady(None) => {
@@ -873,13 +908,17 @@ impl TiyaPhotosApp {
                         {
                             self.state.pending_thumbnails.insert(photo.path.clone());
                             let p = photo.path.clone();
-                            let rgba = Arc::clone(&photo.rgba8);
-                            let dims = photo.dimensions;
+                            let (src_dims, src_rgba) = if let Some(disp) = &photo.display_rgba8 {
+                                (photo.display_dimensions, Arc::new(disp.clone()))
+                            } else {
+                                (photo.dimensions, Arc::clone(&photo.rgba8))
+                            };
                             let cache = Arc::clone(&self.state.disk_cache);
                             Task::perform(
                                 async move {
                                     tokio::task::spawn_blocking(move || {
-                                        let (tdims, trgba) = make_editor_preview(&rgba, dims, 128);
+                                        let (tdims, trgba) =
+                                            make_editor_preview(&src_rgba, src_dims, 128);
                                         let thumb = tiya_cache::ThumbnailData {
                                             dimensions: tdims,
                                             rgba8: trgba,

@@ -114,6 +114,84 @@ pub fn decode_embedded_preview(path: &Path) -> Option<DecodedImage> {
     None
 }
 
+/// Cost tier for background preview/preload scheduling (inspired by FlyPhotos PreviewPolicy).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewTier {
+    Light,
+    Heavy,
+    Skip,
+}
+
+/// Classify a file into Light / Heavy / Skip using cheap metadata + header dimension probes
+/// so giant images (e.g. >100–300 MP) do not spike RAM/CPU during background preloading.
+pub fn classify_preview(path: &Path) -> PreviewTier {
+    let Some(format) = probe_format(path) else {
+        return PreviewTier::Skip;
+    };
+    let file_len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    if file_len > 256 * 1024 * 1024 {
+        return PreviewTier::Skip;
+    }
+
+    if format == ImageFormat::Dds {
+        return if file_len <= 32 * 1024 * 1024 {
+            PreviewTier::Light
+        } else {
+            PreviewTier::Heavy
+        };
+    }
+
+    if format.is_raw() {
+        return if file_len > 180 * 1024 * 1024 {
+            PreviewTier::Skip
+        } else {
+            PreviewTier::Heavy
+        };
+    }
+
+    if let Ok((w, h)) = image::image_dimensions(path) {
+        if w > 65_535 || h > 65_535 {
+            return PreviewTier::Skip;
+        }
+        let mp = (w as u64).saturating_mul(h as u64) / 1_000_000;
+        return match format {
+            ImageFormat::Jpeg => {
+                if mp <= 40 {
+                    PreviewTier::Light
+                } else if mp <= 300 {
+                    PreviewTier::Heavy
+                } else {
+                    PreviewTier::Skip
+                }
+            }
+            ImageFormat::Heic | ImageFormat::Avif => {
+                if mp <= 24 {
+                    PreviewTier::Light
+                } else if mp <= 100 {
+                    PreviewTier::Heavy
+                } else {
+                    PreviewTier::Skip
+                }
+            }
+            _ => {
+                if mp <= 16 {
+                    PreviewTier::Light
+                } else if mp <= 100 {
+                    PreviewTier::Heavy
+                } else {
+                    PreviewTier::Skip
+                }
+            }
+        };
+    }
+
+    if file_len > 64 * 1024 * 1024 {
+        PreviewTier::Heavy
+    } else {
+        PreviewTier::Light
+    }
+}
+
 /// Fast display-sized preview decode (uses WIC hardware/SIMD scaler for native formats, or embedded PSD/RAW previews).
 pub fn decode_display_preview(path: &Path, max_dim: u32) -> Option<DecodedImage> {
     let format = probe_format(path)?;

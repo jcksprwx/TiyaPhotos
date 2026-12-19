@@ -25,16 +25,24 @@ pub fn render_filmstrip(
     let item_bg_alpha = 0.22 + 0.64 * hud_progress;
     let item_border_alpha = 0.08 + 0.08 * hud_progress;
 
+    let active_px = state.settings.filmstrip_thumb_size_px.clamp(32, 100) as f32;
+    let neighbor_px = (active_px * 0.76).round().max(26.0);
+    let spacer_px = neighbor_px + 4.0;
+
     for rel in -half..=half {
         let target = center as isize + rel;
         if target < 0 || target >= len as isize {
-            strip = strip.push(Space::new().width(Length::Fixed(36.0)).height(Length::Fixed(36.0)));
+            strip = strip.push(
+                Space::new()
+                    .width(Length::Fixed(spacer_px))
+                    .height(Length::Fixed(spacer_px)),
+            );
             continue;
         }
         let idx = target as usize;
         let path = &session.items[idx];
         let active = idx == center;
-        let thumb_px = if active { 42.0 } else { 32.0 };
+        let thumb_px = if active { active_px } else { neighbor_px };
         let btn_px = thumb_px + 4.0;
         let name = path
             .file_name()
